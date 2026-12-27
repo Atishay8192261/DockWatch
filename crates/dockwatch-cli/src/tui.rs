@@ -146,7 +146,10 @@ impl TuiState {
                 FilterMode::Servers => {
                     r.category == ResourceCategory::Server || r.category == ResourceCategory::Worker
                 }
-                FilterMode::Orphaned => r.is_orphaned || r.age_days(now) >= 6.0,
+                FilterMode::Orphaned => {
+                    r.is_orphaned
+                        || (r.category != ResourceCategory::Database && r.age_days(now) >= 6.0)
+                }
             })
             .filter(|r| {
                 if q.is_empty() {

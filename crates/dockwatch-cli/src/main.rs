@@ -94,7 +94,10 @@ fn main() {
                 items.retain(|r| r.category == wanted);
             }
             if orphans {
-                items.retain(|r| r.is_orphaned || r.age_days(now) >= 6.0);
+                items.retain(|r| {
+                    r.is_orphaned
+                        || (r.category != ResourceCategory::Database && r.age_days(now) >= 6.0)
+                });
             }
 
             if json {

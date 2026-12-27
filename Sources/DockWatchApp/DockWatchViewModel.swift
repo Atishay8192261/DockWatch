@@ -89,7 +89,10 @@ final class DockWatchViewModel {
             case .databases: if item.category != .database { return false }
             case .webUI: if item.category != .webUI { return false }
             case .servers: if item.category != .server && item.category != .worker { return false }
-            case .orphaned: if !item.isOrphaned && item.ageDays() < 6.0 { return false }
+            case .orphaned:
+                if !item.isOrphaned && (item.category == .database || item.ageDays() < 6.0) {
+                    return false
+                }
             }
 
             if !query.isEmpty {
