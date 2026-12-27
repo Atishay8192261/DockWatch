@@ -90,6 +90,7 @@ struct TuiState {
     cursor: usize,
     expanded_id: Option<String>,
     pending_confirm: Option<(Vec<TrackedResource>, bool)>,
+    show_tour: bool,
     status_msg: Option<String>,
     chart_ttft: bool,
     show_chats: bool,
@@ -99,6 +100,7 @@ impl TuiState {
     fn new(engine: &DockWatchEngine) -> Self {
         let resources = engine.scan(false);
         let local_ai = engine.local_ai_snapshot(&resources);
+        let show_tour = !onboarded_marker_path().exists();
         Self {
             tab: TabPage::Running,
             filter: FilterMode::All,
@@ -112,6 +114,7 @@ impl TuiState {
             cursor: 0,
             expanded_id: None,
             pending_confirm: None,
+            show_tour,
             status_msg: None,
             chart_ttft: false,
             show_chats: false,
@@ -232,6 +235,17 @@ pub fn run_tui(engine: &DockWatchEngine) -> std::io::Result<()> {
 }
 
 fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> bool {
+    if state.show_tour {
+        match code {
+            KeyCode::Enter | KeyCode::Esc | KeyCode::Char(' ') | KeyCode::Char('q') => {
+                state.show_tour = false;
+                mark_onboarded();
+            }
+            _ => {}
+        }
+        return false;
+    }
+
     if let Some((targets, force)) = state.pending_confirm.clone() {
         match code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
@@ -272,6 +286,9 @@ fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> 
 
     match code {
         KeyCode::Char('q') | KeyCode::Esc => return true,
+        KeyCode::Char('?') => {
+            state.show_tour = true;
+        }
         KeyCode::Tab | KeyCode::Char('1') | KeyCode::Char('2') => {
             state.tab = match code {
                 KeyCode::Char('1') => TabPage::Running,
@@ -436,6 +453,8 @@ fn draw_ui(frame: &mut ratatui::Frame, state: &TuiState) {
 
     if let Some((ref targets, _)) = state.pending_confirm {
         draw_confirm_modal(frame, targets);
+    } else if state.show_tour {
+        draw_tour_modal(frame);
     }
 }
 
@@ -707,6 +726,59 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
         );
         frame.render_widget(list, chunks[2]);
     }
+}
+
+fn draw_tour_modal(frame: &mut ratatui::Frame) {
+    let area = centered_rect(72, 58, frame.area());
+    frame.render_widget(Clear, area);
+    let lines = vec![
+        Line::from(Span::styled(
+            "Welcome to DockWatch — 10-Second Guide",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from("1. Oldest & orphaned background apps appear right at the top."),
+        Line::from("   • Red = Orphaned   • Blue = Database   • Green = Active now"),
+        Line::from(""),
+        Line::from("2. Clean up multiple items without hunting for PIDs:"),
+        Line::from("   • [Space] Check boxes    • [o] Pick all orphans    • [x] Stop selected"),
+        Line::from("   • [f] Filter by Model / DB / Web UI / Server    • [/] Search"),
+        Line::from(""),
+        Line::from("3. Local AI Tab ([2] or [Tab]):"),
+        Line::from("   • Live Models Awake, Think Wait (TTFT), Speed (tok/s), Graph & Chats"),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Press [Enter] or [Esc] to start (press [?] anytime to reopen)",
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )),
+    ];
+    let modal = Paragraph::new(lines).wrap(Wrap { trim: true }).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Quick Start ")
+            .style(Style::default().fg(Color::Cyan)),
+    );
+    frame.render_widget(modal, area);
+}
+
+fn onboarded_marker_path() -> std::path::PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| std::path::PathBuf::from(h).join(".config"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("dockwatch").join("onboarded")
+}
+
+fn mark_onboarded() {
+    let path = onboarded_marker_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, b"1");
 }
 
 fn draw_confirm_modal(frame: &mut ratatui::Frame, targets: &[TrackedResource]) {

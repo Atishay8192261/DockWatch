@@ -9,27 +9,38 @@ struct ContentView: View {
     let onQuit: () -> Void
 
     @State private var launchAtLogin = false
+    @State private var showOnboarding = !UserDefaults.standard.bool(forKey: "DockWatchHasCompletedOnboarding")
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Divider().opacity(0.25)
+        ZStack {
+            VStack(spacing: 0) {
+                headerBar
+                Divider().opacity(0.25)
 
-            if let pending = vm.pendingProtectedStop {
-                protectedConfirmBanner(pending)
-            } else if let banner = vm.statusBanner {
-                infoBanner(banner)
-            }
-
-            Group {
-                switch vm.activePage {
-                case .running:
-                    RunningView(vm: vm)
-                case .localAI:
-                    LocalAIView(vm: vm)
+                if let pending = vm.pendingProtectedStop {
+                    protectedConfirmBanner(pending)
+                } else if let banner = vm.statusBanner {
+                    infoBanner(banner)
                 }
+
+                Group {
+                    switch vm.activePage {
+                    case .running:
+                        RunningView(vm: vm)
+                    case .localAI:
+                        LocalAIView(vm: vm)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if showOnboarding {
+                OnboardingOverlayView(
+                    isPresented: $showOnboarding,
+                    launchAtLogin: $launchAtLogin,
+                    onToggleLaunchAtLogin: onToggleLaunchAtLogin
+                )
+            }
         }
         .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -108,6 +119,9 @@ struct ContentView: View {
 
                     Button(vm.isPinnedToDesktop ? "Float Above Windows" : "Pin to Desktop") {
                         vm.togglePinnedMode()
+                    }
+                    Button("Show Quick Tour") {
+                        showOnboarding = true
                     }
                     Button("Hide Panel (Menu Bar)") {
                         onHidePanel()
