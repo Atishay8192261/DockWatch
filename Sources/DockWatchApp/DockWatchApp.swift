@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func setupPanel() {
+        let needsOnboarding = !UserDefaults.standard.bool(forKey: "DockWatchHasCompletedOnboarding")
         let initialFrame = loadSavedFrame() ?? defaultFrame()
         let rootView = ContentView(
             vm: viewModel,
@@ -94,6 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let created = DesktopWidgetPanel(contentRect: initialFrame, rootView: rootView)
         created.delegate = self
+        // Float above windows during first launch so the user immediately sees the guided tour;
+        // once completed, ContentView pins to Desktop level unless user toggles Floating.
+        viewModel.isPinnedToDesktop = !needsOnboarding
+        created.setDesktopLevel(!needsOnboarding)
         created.orderFrontRegardless()
         self.panel = created
         viewModel.isPanelVisible = true

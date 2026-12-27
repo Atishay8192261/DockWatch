@@ -229,6 +229,10 @@ final class DockWatchViewModel {
         onWindowLevelChanged?(isPinnedToDesktop)
     }
 
+    func showTransientBanner(_ text: String) {
+        showBanner(text)
+    }
+
     private func showBanner(_ text: String) {
         bannerTask?.cancel()
         statusBanner = text

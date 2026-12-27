@@ -38,7 +38,13 @@ struct ContentView: View {
                 OnboardingOverlayView(
                     isPresented: $showOnboarding,
                     launchAtLogin: $launchAtLogin,
-                    onToggleLaunchAtLogin: onToggleLaunchAtLogin
+                    onToggleLaunchAtLogin: onToggleLaunchAtLogin,
+                    onComplete: {
+                        if !vm.isPinnedToDesktop {
+                            vm.togglePinnedMode()
+                        }
+                        vm.showTransientBanner("Pinned to Desktop — press ⌥⌘D anytime to bring forward")
+                    }
                 )
             }
         }

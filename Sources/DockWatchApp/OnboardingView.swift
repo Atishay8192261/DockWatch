@@ -4,6 +4,7 @@ struct OnboardingOverlayView: View {
     @Binding var isPresented: Bool
     @Binding var launchAtLogin: Bool
     let onToggleLaunchAtLogin: () -> Bool
+    let onComplete: () -> Void
 
     @State private var step: Int = 0
 
@@ -168,5 +169,6 @@ struct OnboardingOverlayView: View {
     private func finishOnboarding() {
         UserDefaults.standard.set(true, forKey: "DockWatchHasCompletedOnboarding")
         isPresented = false
+        onComplete()
     }
 }

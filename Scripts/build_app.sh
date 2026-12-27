@@ -31,6 +31,7 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/DockWatch"
 chmod +x "$MACOS_DIR/DockWatch"
 cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+swift "$ROOT_DIR/Scripts/generate_icon.swift" "$RESOURCES_DIR/AppIcon.icns"
 
 echo "Ad-hoc signing DockWatch.app..."
 codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true

@@ -98,9 +98,9 @@ const DATABASE_SIGNATURES: &[(&str, &str)] = &[
 ];
 
 const MODEL_SIGNATURES: &[(&str, &str)] = &[
+    ("llama-server", "llama.cpp Model Runner"),
+    ("llama_server", "llama.cpp Model Runner"),
     ("ollama", "Ollama Model Server"),
-    ("llama-server", "llama.cpp Model Server"),
-    ("llama_server", "llama.cpp Model Server"),
     ("omlx", "oMLX Model Server"),
     ("mlx_lm", "MLX Model Server"),
     ("lm studio", "LM Studio Server"),
@@ -177,8 +177,15 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                     .join(", ");
                 format!("Listening on {ports}")
             };
+            let display_label = if (*needle == "llama-server" || *needle == "llama_server")
+                && combined.contains("ollama")
+            {
+                "Ollama Model Runner"
+            } else {
+                *label
+            };
             return ProcessClassification {
-                friendly_name: (*label).to_string(),
+                friendly_name: display_label.to_string(),
                 subtitle: detail,
                 category: ResourceCategory::Model,
                 is_protected: false,

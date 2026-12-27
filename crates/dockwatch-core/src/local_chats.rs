@@ -58,7 +58,14 @@ impl LocalChatStore {
                     WHERE m2.chat_id = c.id AND length(trim(m2.content)) > 0
                     ORDER BY m2.id DESC
                     LIMIT 1
-                ), '') AS last_preview
+                ), '') AS last_preview,
+                COALESCE((
+                    SELECT m3.content
+                    FROM messages m3
+                    WHERE m3.chat_id = c.id AND m3.role = 'user' AND length(trim(m3.content)) > 0
+                    ORDER BY m3.id ASC
+                    LIMIT 1
+                ), '') AS first_user_msg
             FROM chats c
             LEFT JOIN messages m ON m.chat_id = c.id
             GROUP BY c.id
@@ -77,11 +84,20 @@ impl LocalChatStore {
             let message_count: i64 = row.get(3)?;
             let ts_str: String = row.get(4)?;
             let raw_preview: String = row.get(5)?;
+            let first_user_msg: String = row.get(6)?;
 
-            let title = if raw_title.trim().is_empty() {
-                "Untitled Local Chat".to_string()
-            } else {
+            let title = if !raw_title.trim().is_empty() {
                 raw_title.trim().to_string()
+            } else if !first_user_msg.trim().is_empty() {
+                let single_line = first_user_msg.trim().replace('\n', " ");
+                let snippet: String = single_line.chars().take(48).collect();
+                if single_line.chars().count() > 48 {
+                    format!("{snippet}…")
+                } else {
+                    snippet
+                }
+            } else {
+                "Local Ollama Chat".to_string()
             };
             let preview_clean: String = raw_preview
                 .trim()
