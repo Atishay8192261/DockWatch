@@ -3,6 +3,7 @@
 .swiftpm/
 DerivedData/
 dist/
+target/
 *.xcuserstate
 *.xcuserdata
 *.app/

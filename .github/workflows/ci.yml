@@ -1,0 +1,38 @@
+name: DockWatch CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-cross-platform:
+    name: Rust Core & CLI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+      - name: Build release dockwatch CLI
+        run: cargo build --release -p dockwatch-cli
+
+  macos-desktop-widget:
+    name: macOS Desktop Widget (Rust Core + SwiftUI)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build Rust static core & Swift DockWatch.app
+        run: |
+          chmod +x Scripts/build_app.sh
+          ./Scripts/build_app.sh
+      - name: Run Swift bridge tests
+        run: swift test --disable-sandbox

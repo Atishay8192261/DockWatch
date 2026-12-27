@@ -56,75 +56,7 @@ public enum FilterScope: String, CaseIterable, Sendable, Identifiable {
     public var id: String { rawValue }
 }
 
-public struct RawProcessSnapshot: Sendable {
-    public let pid: Int32
-    public let ppid: Int32
-    public let uid: UInt32
-    public let startDate: Date
-    public let rssBytes: UInt64
-    public let cpuTotalNs: UInt64
-    public let name: String
-    public let execPath: String
-    public let cwd: String
-    public let cmdline: String
-    public let listeningPorts: [UInt16]
-    public let establishedLocalPorts: [UInt16]
-    public let establishedRemotePorts: [UInt16]
-
-    public init(
-        pid: Int32,
-        ppid: Int32,
-        uid: UInt32,
-        startDate: Date,
-        rssBytes: UInt64,
-        cpuTotalNs: UInt64,
-        name: String,
-        execPath: String,
-        cwd: String,
-        cmdline: String,
-        listeningPorts: [UInt16],
-        establishedLocalPorts: [UInt16] = [],
-        establishedRemotePorts: [UInt16] = []
-    ) {
-        self.pid = pid
-        self.ppid = ppid
-        self.uid = uid
-        self.startDate = startDate
-        self.rssBytes = rssBytes
-        self.cpuTotalNs = cpuTotalNs
-        self.name = name
-        self.execPath = execPath
-        self.cwd = cwd
-        self.cmdline = cmdline
-        self.listeningPorts = listeningPorts
-        self.establishedLocalPorts = establishedLocalPorts
-        self.establishedRemotePorts = establishedRemotePorts
-    }
-}
-
-public struct OwnershipRecord: Codable, Sendable, Equatable {
-    public let identityKey: String
-    public var spawnedBy: String?
-    public var lastClientApp: String?
-    public var firstSeenAt: Date
-    public var lastActiveAt: Date
-
-    public init(
-        identityKey: String,
-        spawnedBy: String?,
-        lastClientApp: String?,
-        firstSeenAt: Date,
-        lastActiveAt: Date
-    ) {
-        self.identityKey = identityKey
-        self.spawnedBy = spawnedBy
-        self.lastClientApp = lastClientApp
-        self.firstSeenAt = firstSeenAt
-        self.lastActiveAt = lastActiveAt
-    }
-}
-
-public struct TrackedResource: Identifiable, Sendable, Equatable {
+public struct TrackedResource: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public let pid: Int32
     public let ppid: Int32
@@ -166,7 +98,7 @@ public struct TrackedResource: Identifiable, Sendable, Equatable {
     }
 }
 
-public struct LoadedLLMModel: Identifiable, Sendable, Equatable {
+public struct LoadedLLMModel: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public let name: String
     public let runtime: String
@@ -179,37 +111,9 @@ public struct LoadedLLMModel: Identifiable, Sendable, Equatable {
     public let expiresAt: Date?
     public let startedAt: Date?
     public let pid: Int32?
-
-    public init(
-        id: String,
-        name: String,
-        runtime: String,
-        port: UInt16,
-        sizeBytes: UInt64,
-        vramBytes: UInt64,
-        parameterSize: String?,
-        quantization: String?,
-        contextLength: Int?,
-        expiresAt: Date?,
-        startedAt: Date?,
-        pid: Int32?
-    ) {
-        self.id = id
-        self.name = name
-        self.runtime = runtime
-        self.port = port
-        self.sizeBytes = sizeBytes
-        self.vramBytes = vramBytes
-        self.parameterSize = parameterSize
-        self.quantization = quantization
-        self.contextLength = contextLength
-        self.expiresAt = expiresAt
-        self.startedAt = startedAt
-        self.pid = pid
-    }
 }
 
-public struct LLMRunMetric: Identifiable, Sendable, Equatable {
+public struct LLMRunMetric: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public let timestamp: Date
     public let modelName: String
@@ -241,7 +145,7 @@ public struct LLMRunMetric: Identifiable, Sendable, Equatable {
     }
 }
 
-public struct LocalChatSummary: Identifiable, Sendable, Equatable {
+public struct LocalChatSummary: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public let title: String
     public let modelName: String
@@ -249,27 +153,9 @@ public struct LocalChatSummary: Identifiable, Sendable, Equatable {
     public let lastUpdatedAt: Date
     public let lastPreview: String
     public let source: String
-
-    public init(
-        id: String,
-        title: String,
-        modelName: String,
-        messageCount: Int,
-        lastUpdatedAt: Date,
-        lastPreview: String,
-        source: String
-    ) {
-        self.id = id
-        self.title = title
-        self.modelName = modelName
-        self.messageCount = messageCount
-        self.lastUpdatedAt = lastUpdatedAt
-        self.lastPreview = lastPreview
-        self.source = source
-    }
 }
 
-public struct LocalAISnapshot: Sendable, Equatable {
+public struct LocalAISnapshot: Codable, Sendable, Equatable {
     public let loadedModels: [LoadedLLMModel]
     public let recentRuns: [LLMRunMetric]
     public let localChats: [LocalChatSummary]
@@ -297,4 +183,10 @@ public struct LocalAISnapshot: Sendable, Equatable {
         activeStreamingTokPerSec: nil,
         serverLogPath: nil
     )
+}
+
+public struct TerminationResult: Codable, Sendable, Equatable {
+    public let resourceID: String
+    public let succeeded: Bool
+    public let message: String
 }

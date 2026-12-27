@@ -1,68 +1,77 @@
 # DockWatch
 
-A lightweight, native macOS desktop card and menu bar monitor for everything silently running on your Mac — open ports, AI-agent background leftovers, databases, vector stores, and live local LLM telemetry — built in pure Swift with **zero AI calls, zero API keys, and minimal battery impact**.
+Cross-platform monitor for everything quietly running on your machine — open ports, AI-agent background leftovers (`Claude`, `Codex`, `Antigravity`, `Cursor`), databases, vector stores, and live local LLM telemetry (**TTFT**, prefill/decode `tok/s`, KV cache hits, speed graphs, and local chats) — built on a **single Rust core (`dockwatch-core`)** with **zero AI calls, zero API keys, and minimal resource usage**.
+
+* **Every OS (macOS, Linux, Windows):** Cross-platform **Rust CLI + interactive `ratatui` TUI** (`dockwatch`).
+* **macOS Desktop Widget (`DockWatch.app`):** Native SwiftUI + frosted `NSPanel` desktop card & menu bar toggle (`⌥⌘D`) statically linked to `libdockwatch_core.a` — zero Electron/WebView overhead.
 
 ---
 
-## Why DockWatch?
+## Architecture
 
-AI coding assistants (`Claude Code`, `Codex`, `Antigravity`, `Cursor`) and local model stacks (`Ollama`, `oMLX`, `llama.cpp`) routinely leave dev servers, MCP listeners, Python/Node workers, databases, and loaded models humming in the background long after you close a terminal.
-
-DockWatch puts one calm, plain-English frosted card directly on your desktop (plus a subtle menu bar toggle `⌥⌘D`) so you can see what's running, who started it, how long it's been alive, and clean up multiple forgotten tasks in one click.
-
----
-
-## Features
-
-### 1. What's Running (Processes, Ports, DBs & Orphans)
-- **Zero-shell kernel scanning:** Reads processes and TCP sockets directly via macOS `libproc` (`proc_listallpids`, `proc_pidinfo`, `proc_pidfdinfo`) and `sysctl` — no periodic `ps` or `lsof` subprocess storms.
-- **Plain-English Categories:** Automatically distinguishes **Models**, **Databases** (Postgres, Redis, Qdrant, Chroma, Weaviate, Milvus, DuckDB, Neo4j, Docker DBs), **Local Web UIs** (Next.js, Vite, React, Streamlit, Jupyter — with 1-click `Open`), **Servers/APIs** (`Claude`, MCP, FastAPI, Node, Bun), and **Background Workers**.
-- **Chronological + Orphan Clarity:** Defaults to **Oldest First** (with exact start date + age badge like `Dec 19 • 7d`), flags `PPID == 1` orphans cleanly, and lets you multi-select items (`Stop N Selected`) or `Pick Orphans`.
-- **Ownership & "Last App" Ledger:** Local SQLite ledger (`~/Library/Application Support/DockWatch/ledger.db`) captures parent app chains (`Claude Code`, `Cursor`, `Ghostty`, etc.) and active client connections so DockWatch still remembers *who spawned it* and *who used it last* even after the parent exits.
-- **Database Safety Guard:** Protected services (`Postgres`, `Redis`, DB containers) require an explicit confirmation step before stopping.
-
-### 2. Local AI Monitor (Models, TTFT, Speed, Graphs & Chats)
-- **Zero-wake detection:** Probes `/api/ps` (Ollama) or `/v1/models` (oMLX / LM Studio / `llama-server`) *only* on ports already listening. Never starts stopped services.
-- **1-Click Unload:** Sleep loaded models directly from the panel (`keep_alive: 0`).
-- **Real Log Metrics (No Proxy Required):** Incrementally tails `~/.ollama/logs/server.log` by byte offset to surface:
-  - **Think Wait (TTFT / prompt eval)** & prefill speed (`tok/s`)
-  - **Writing Speed (decode `tok/s`)** & live streaming throughput
-  - **KV Prefix Cache reuse %**
-  - **SwiftUI Charts** history graph of Wait Time vs. Writing Speed
-- **Local Chat Reader:** Safely reads `~/Library/Application Support/Ollama/db.sqlite` in **read-only mode** (`SQLITE_OPEN_READONLY`) alongside parsed API inference runs.
-
-### 3. Minimal Battery & RAM Architecture
-- Pure native **Swift 6 + SwiftUI + AppKit (`NSPanel`) + C `libproc` + SQLite3** (no Electron, no WebView).
-- **Adaptive cadence:** Polls every `5s` when visible and awake, slows to `30s` when hidden to the menu bar, doubles intervals on Low Power Mode, and pauses completely when the display sleeps.
+| Component | Platform | Purpose |
+| :--- | :--- | :--- |
+| **`crates/dockwatch-core`** | macOS, Linux, Windows | Process/socket scanner (`sysinfo` + native `libproc` / `/proc/net/tcp` / `iphlpapi`), category classifier, SQLite ownership ledger, graceful process-tree termination, incremental Ollama/llama-server log parser, `/api/ps` + `/v1/models` probe, read-only local chat reader, and C FFI bridge. |
+| **`crates/dockwatch-cli`** | macOS, Linux, Windows | Cross-platform **`dockwatch`** binary with interactive 2-tab TUI (`Running` + `Local AI` sparkline chart) and scriptable CLI (`ls`, `ai`, `kill`, `--json`). |
+| **`Sources/DockWatchApp`** | macOS 14+ | Native desktop-pinned frosted card + menu bar monitor + `SwiftUI Charts` backed directly by Rust `dockwatch-core`. |
 
 ---
 
-## Build & Run
+## Quick Start
 
-Requires **macOS 14+** and **Xcode / Swift 6+**.
+### 1. Cross-Platform Rust CLI & Interactive TUI (macOS / Linux / Windows)
 
 ```bash
 git clone https://github.com/Atishay8192261/DockWatch.git
 cd DockWatch
 
-# Run unit tests
-swift test --disable-sandbox
+# Run tests across the Rust workspace
+cargo test --workspace
 
-# Build release DockWatch.app bundle
+# Launch the interactive cross-platform TUI dashboard
+cargo run -p dockwatch-cli
+
+# Or install `dockwatch` globally on PATH
+cargo install --path crates/dockwatch-cli
+```
+
+Useful CLI commands:
+```bash
+dockwatch                 # Interactive 2-tab TUI (Running + Local AI + Sparkline)
+dockwatch ls              # Chronological view of servers, DBs, Web UIs, models, orphans
+dockwatch ls --orphans    # Filter to orphaned / 6d+ idle tasks
+dockwatch ls --json       # Machine-readable JSON output
+dockwatch ai              # Live loaded models, TTFT wait, decode tok/s, recent runs & chats
+dockwatch kill --orphans  # Clean orphaned background processes safely
+```
+
+### 2. Native macOS Desktop Widget (`DockWatch.app`)
+
+Requires **macOS 14+**, **Xcode / Swift 6+**, and **Rust** with `aarch64-apple-darwin` target (`rustup target add aarch64-apple-darwin`).
+
+```bash
 chmod +x Scripts/build_app.sh
 ./Scripts/build_app.sh
 
-# Launch the app
+# Launch the desktop widget + menu bar app
 open dist/DockWatch.app
 ```
 
-To install permanently:
-```bash
-cp -R dist/DockWatch.app /Applications/
-open /Applications/DockWatch.app
-```
+Use **`⌥⌘D`** (or click the **DockWatch** menu bar icon) to switch between **Desktop** wallpaper mode and **Floating** HUD mode.
 
-Use **`⌥⌘D`** (or click the Menu Bar icon) anytime to float DockWatch above your windows or pin it back onto your desktop wallpaper.
+---
+
+## Features
+
+- **100% Plain-English Categories:** Automatically distinguishes **Local AI Models**, **Databases & Vector Stores** (`Postgres`, `Redis`, `Qdrant`, `Chroma`, `Milvus`, `Weaviate`, `DuckDB`, `Neo4j`, Docker DBs), **Local Web UIs** (`Vite`, `Next.js`, `React`, `Streamlit`, `Jupyter`), **Servers/APIs** (`Claude`, `MCP`, `FastAPI`, `Node`, `Bun`), and **Background Workers**.
+- **Chronological + Orphan Clarity:** Defaults to **Oldest First** with exact start date and age (`Dec 19 (7d)`), flags `PPID <= 1` orphans cleanly, and supports multi-select batch stopping (`Stop Selected`).
+- **Ownership & "Last App" Ledger:** Persistent local SQLite ledger records who spawned a server (`Claude Code`, `Claude Desktop`, `Codex`, `Cursor`, `Ghostty`, etc.) and the last active client app — even after the parent app exits.
+- **Local AI Telemetry (No Proxy Needed):**
+  - Live loaded models + 1-click **Sleep / Unload** (`keep_alive: 0`)
+  - Incremental `server.log` parsing for **Wait Time (TTFT / prefill)**, **Writing Speed (decode `tok/s`)**, and **KV prefix cache reuse %**
+  - Speed / TTFT history graphs (`Swift Charts` on macOS, `Sparkline` in TUI)
+  - Read-only local Ollama desktop chat list (`db.sqlite`)
+- **Zero Wake & Low Battery:** Probes local model ports only when already listening; never wakes stopped Docker/Ollama services; adaptive polling pauses when the Mac display sleeps.
 
 ---
 

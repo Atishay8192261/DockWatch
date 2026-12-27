@@ -8,8 +8,16 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-echo "Building DockWatch (release)..."
 cd "$ROOT_DIR"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+
+echo "Building Rust core static library (aarch64-apple-darwin)..."
+cargo build --release --target aarch64-apple-darwin -p dockwatch-core
+
+echo "Building cross-platform Rust CLI (release)..."
+cargo build --release -p dockwatch-cli
+
+echo "Building native macOS DockWatch UI (release)..."
 swift build -c release --disable-sandbox
 
 BIN_PATH="$ROOT_DIR/.build/release/DockWatch"
@@ -27,4 +35,5 @@ cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 echo "Ad-hoc signing DockWatch.app..."
 codesign --force --deep --sign - "$APP_DIR" >/dev/null 2>&1 || true
 
-echo "Built bundle: $APP_DIR"
+echo "Built macOS bundle: $APP_DIR"
+echo "Built Rust CLI:     $ROOT_DIR/target/release/dockwatch"

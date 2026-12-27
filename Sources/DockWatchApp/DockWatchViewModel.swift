@@ -26,20 +26,11 @@ final class DockWatchViewModel {
     var lastUpdatedAt: Date = Date()
     var isRefreshing: Bool = false
 
-    private let ledger = LedgerStore()
-    private let scanner: ProcessScanner
-    private let logParser = OllamaLogParser()
-    private let ollamaClient = OllamaClient()
-    private let chatStore = LocalChatStore()
     private var loopTask: Task<Void, Never>?
     private var bannerTask: Task<Void, Never>?
 
     var onWindowLevelChanged: ((Bool) -> Void)?
     var onStatusSummaryChanged: ((Int, Int, Int) -> Void)?
-
-    init() {
-        self.scanner = ProcessScanner(ledger: ledger)
-    }
 
     func startMonitoring() {
         guard loopTask == nil else { return }
@@ -73,41 +64,19 @@ final class DockWatchViewModel {
         defer { isRefreshing = false }
 
         let includeSystem = showSystemProcesses
-        let scannerRef = scanner
-        let parserRef = logParser
-        let chatsRef = chatStore
-
-        async let scanWork = Task.detached(priority: .utility) {
-            scannerRef.scan(includeSystemProcesses: includeSystem)
+        let (scanned, aiSnap) = await Task.detached(priority: .utility) {
+            let items = RustEngine.scan(includeSystemProcesses: includeSystem)
+            let ai = RustEngine.localAISnapshot(from: items)
+            return (items, ai)
         }.value
-
-        async let logWork = Task.detached(priority: .utility) {
-            parserRef.readUpdates(maxRuns: 40)
-        }.value
-
-        async let chatWork = Task.detached(priority: .utility) {
-            chatsRef.readRecentOllamaChats(limit: 20)
-        }.value
-
-        let scanned = await scanWork
-        let logResult = await logWork
-        let chats = await chatWork
-        let loaded = await ollamaClient.fetchLoadedModels(from: scanned)
 
         self.resources = scanned
         let liveIDs = Set(scanned.map(\.id))
         self.selectedIDs = self.selectedIDs.intersection(liveIDs)
         self.expandedIDs = self.expandedIDs.intersection(liveIDs)
-
-        self.localAI = LocalAISnapshot(
-            loadedModels: loaded,
-            recentRuns: logResult.runs,
-            localChats: chats,
-            activeStreamingTokPerSec: logResult.activeStreamingTokPerSec,
-            serverLogPath: logResult.logPath
-        )
+        self.localAI = aiSnap
         self.lastUpdatedAt = Date()
-        self.onStatusSummaryChanged?(scanned.count, orphanedCount, loaded.count)
+        self.onStatusSummaryChanged?(scanned.count, orphanedCount, aiSnap.loadedModels.count)
     }
 
     var filteredResources: [TrackedResource] {
@@ -214,7 +183,7 @@ final class DockWatchViewModel {
     private func executeStop(_ targets: [TrackedResource], force: Bool) {
         Task {
             let results = await Task.detached(priority: .userInitiated) {
-                ProcessTerminator.stopBatch(resources: targets, force: force)
+                RustEngine.stopBatch(resources: targets, force: force)
             }.value
 
             let okCount = results.filter(\.succeeded).count
@@ -236,7 +205,9 @@ final class DockWatchViewModel {
     func unloadModel(_ model: LoadedLLMModel) {
         Task {
             if model.runtime == "Ollama" {
-                let ok = await ollamaClient.unloadOllamaModel(name: model.name, port: model.port)
+                let ok = await Task.detached(priority: .userInitiated) {
+                    RustEngine.unloadModel(name: model.name, port: model.port)
+                }.value
                 showBanner(ok ? "Unloaded \(model.name) from memory" : "Could not unload \(model.name)")
             } else if let pid = model.pid, let res = resources.first(where: { $0.pid == pid }) {
                 requestStop(res)

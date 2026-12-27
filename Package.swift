@@ -1,5 +1,9 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
+let rustLibDir = "\(packageRoot)/target/aarch64-apple-darwin/release"
 
 let package = Package(
     name: "DockWatch",
@@ -12,19 +16,20 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "CDockWatchSys",
-            path: "Sources/CDockWatchSys",
-            publicHeadersPath: "include",
-            linkerSettings: [
-                .linkedLibrary("proc")
-            ]
+            name: "CRustDockWatch",
+            path: "Sources/CRustDockWatch",
+            publicHeadersPath: "include"
         ),
         .target(
             name: "DockWatchCore",
-            dependencies: ["CDockWatchSys"],
+            dependencies: ["CRustDockWatch"],
             path: "Sources/DockWatchCore",
             linkerSettings: [
-                .linkedLibrary("sqlite3")
+                .unsafeFlags(["-L", rustLibDir, "-ldockwatch_core"]),
+                .linkedFramework("CoreFoundation"),
+                .linkedFramework("IOKit"),
+                .linkedFramework("OpenDirectory"),
+                .linkedLibrary("proc")
             ]
         ),
         .executableTarget(
