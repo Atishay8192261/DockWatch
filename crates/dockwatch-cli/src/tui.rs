@@ -507,7 +507,7 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
         .constraints([
             Constraint::Length(2),
             Constraint::Min(5),
-            Constraint::Length(if state.expanded_id.is_some() { 5 } else { 0 }),
+            Constraint::Length(if state.expanded_id.is_some() { 6 } else { 0 }),
         ])
         .split(area);
 
@@ -640,6 +640,14 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
         && let Some(item) = items_data.iter().find(|i| &i.id == exp_id)
     {
         let details = Paragraph::new(vec![
+            Line::from(format!(
+                "What it's for: {}{}",
+                item.plain_purpose,
+                item.service_manager
+                    .as_deref()
+                    .map(|m| format!(" [{m}]"))
+                    .unwrap_or_default()
+            )),
             Line::from(format!(
                 "PID {} (PPID {}) • Ports: {:?} • Branch: {} • Folder: {}",
                 item.pid,

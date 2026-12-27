@@ -17,12 +17,19 @@ final class DockWatchViewModel {
     var showSystemProcesses: Bool = false
 
     var isPinnedToDesktop: Bool = UserDefaults.standard.object(forKey: "DockWatchPinnedToDesktop") as? Bool ?? true
+    var isGhostFadeEnabled: Bool = UserDefaults.standard.object(forKey: "DockWatchGhostFade") as? Bool ?? true
+    var glassShade: GlassShade = GlassShade(rawValue: UserDefaults.standard.string(forKey: "DockWatchGlassShade") ?? "") ?? .clear
+    var isOnboardingActive: Bool = false
     var isPanelVisible: Bool = true
     var isScreenAsleep: Bool = false
 
     var localAI: LocalAISnapshot = .empty
-    var pendingProtectedStop: [TrackedResource]?
-    var retryForceTargets: [TrackedResource]?
+    var pendingProtectedStop: [TrackedResource]? {
+        didSet { onGhostStateChanged?() }
+    }
+    var retryForceTargets: [TrackedResource]? {
+        didSet { onGhostStateChanged?() }
+    }
     var statusBanner: String?
     var lastUpdatedAt: Date = Date()
     var isRefreshing: Bool = false
@@ -31,6 +38,7 @@ final class DockWatchViewModel {
     private var bannerTask: Task<Void, Never>?
 
     var onWindowLevelChanged: ((Bool) -> Void)?
+    var onGhostStateChanged: (() -> Void)?
     var onStatusSummaryChanged: ((Int, Int, Int) -> Void)?
 
     func startMonitoring() {
@@ -278,6 +286,23 @@ final class DockWatchViewModel {
         isPinnedToDesktop.toggle()
         UserDefaults.standard.set(isPinnedToDesktop, forKey: "DockWatchPinnedToDesktop")
         onWindowLevelChanged?(isPinnedToDesktop)
+        onGhostStateChanged?()
+    }
+
+    func toggleGhostFade() {
+        isGhostFadeEnabled.toggle()
+        UserDefaults.standard.set(isGhostFadeEnabled, forKey: "DockWatchGhostFade")
+        onGhostStateChanged?()
+        showTransientBanner(
+            isGhostFadeEnabled
+                ? "Ghost Float ON — turns see-through until you hover"
+                : "Ghost Float OFF — stays crisp while floating"
+        )
+    }
+
+    func setGlassShade(_ shade: GlassShade) {
+        glassShade = shade
+        UserDefaults.standard.set(shade.rawValue, forKey: "DockWatchGlassShade")
     }
 
     func showTransientBanner(_ text: String) {

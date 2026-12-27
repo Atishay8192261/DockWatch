@@ -96,8 +96,49 @@ fn classifies_postgres_vite_fastapi_and_ollama() {
         git_branch: None,
         command_line: "adb -L tcp:5037 fork-server server".to_string(),
         child_pids: Vec::new(),
+        service_manager: None,
+        plain_purpose: ac.plain_purpose.clone(),
     };
     assert!(!adb_resource.needs_attention(1_702_000_000.0));
+
+    let redis_brew = RawProcessSnapshot {
+        pid: 1398,
+        ppid: 1,
+        start_epoch_sec: 1_700_000_000.0,
+        rss_bytes: 1_048_576,
+        cpu_total_ms: 5,
+        name: "redis-server".to_string(),
+        exec_path: "/usr/local/opt/redis/bin/redis-server".to_string(),
+        cwd: "/usr/local/var/db/redis".to_string(),
+        cmdline: "/usr/local/opt/redis/bin/redis-server 127.0.0.1:6379 XPC_FLAGS=1".to_string(),
+        listening_ports: vec![6379],
+        established_remote_ports: vec![],
+    };
+    let rc = classify(&redis_brew, None);
+    assert_eq!(rc.category, ResourceCategory::Database);
+    assert_eq!(
+        rc.service_manager.as_deref(),
+        Some("Homebrew (brew services stop redis)")
+    );
+    let pg_brew = RawProcessSnapshot {
+        pid: 27901,
+        ppid: 1,
+        start_epoch_sec: 1_700_000_000.0,
+        rss_bytes: 7 * 1024 * 1024,
+        cpu_total_ms: 10,
+        name: "postgres".to_string(),
+        exec_path: "/usr/local/opt/postgresql@16/bin/postgres".to_string(),
+        cwd: "/usr/local/var/postgresql@16".to_string(),
+        cmdline: "/usr/local/opt/postgresql@16/bin/postgres -D /usr/local/var/postgresql@16".to_string(),
+        listening_ports: vec![5432],
+        established_remote_ports: vec![],
+    };
+    let pgc = classify(&pg_brew, None);
+    assert_eq!(
+        pgc.service_manager.as_deref(),
+        Some("Homebrew (brew services stop postgresql@16)")
+    );
+    assert!(rc.plain_purpose.contains("In-memory cache"));
 
     let ollama_gui = RawProcessSnapshot {
         pid: 50300,

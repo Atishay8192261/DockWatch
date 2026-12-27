@@ -80,6 +80,8 @@ pub struct TrackedResource {
     pub command_line: String,
     #[serde(rename = "childPIDs")]
     pub child_pids: Vec<i32>,
+    pub service_manager: Option<String>,
+    pub plain_purpose: String,
 }
 
 impl TrackedResource {

@@ -155,10 +155,10 @@ struct OnboardingOverlayView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 9) {
-                tipRow(icon: "xmark.circle.fill", tint: .red, text: "Red (×) hides DockWatch to your Menu Bar while keeping your ownership history running. Quit anytime from ⋯.")
-                tipRow(icon: "pin.fill", tint: .orange, text: "Click Desktop / Floating in the top bar (or press ⌥⌘D) to pin onto your wallpaper or float over apps.")
-                tipRow(icon: "arrow.up.left.and.arrow.down.right", tint: .teal, text: "Drag the top title bar to move, or drag any edge/corner to resize cleanly.")
-                tipRow(icon: "shield.lefthalf.filled", tint: .blue, text: "Databases and heavy (>500 MB) agents ask before stopping — and let you skip DBs while cleaning everything else.")
+                tipRow(icon: "xmark.circle.fill", tint: .red, text: "Red (×) closes DockWatch completely; Yellow (−) minimizes it to your Menu Bar while keeping history.")
+                tipRow(icon: "eye.fill", tint: .purple, text: "Floating + Ghost fades see-through over your apps so it never blocks your screen — just hover to read it cleanly.")
+                tipRow(icon: "arrow.up.left.and.arrow.down.right", tint: .teal, text: "Drag the top bar to move, or drag any of the 4 corners to resize cleanly.")
+                tipRow(icon: "shield.lefthalf.filled", tint: .blue, text: "Click any row to see what it's for (including Homebrew services). DBs ask first before stopping.")
             }
             .padding(12)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))

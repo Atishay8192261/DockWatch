@@ -8,6 +8,30 @@ enum AppPage: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum GlassShade: String, CaseIterable, Identifiable {
+    case clear = "Ultra Clear"
+    case frosted = "Balanced Frost"
+    case highContrast = "High Contrast"
+
+    var id: String { rawValue }
+
+    var materialAlpha: CGFloat {
+        switch self {
+        case .clear: return 0.72
+        case .frosted: return 0.84
+        case .highContrast: return 0.95
+        }
+    }
+
+    var overlayOpacity: Double {
+        switch self {
+        case .clear: return 0.34
+        case .frosted: return 0.44
+        case .highContrast: return 0.66
+        }
+    }
+}
+
 enum Formatters {
     private static let dateTimeFormatter: DateFormatter = {
         let df = DateFormatter()

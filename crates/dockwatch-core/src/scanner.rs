@@ -239,6 +239,8 @@ impl ProcessScanner {
                     raw.cmdline.clone()
                 },
                 child_pids: descendants,
+                service_manager: classification.service_manager,
+                plain_purpose: classification.plain_purpose,
             });
         }
 
@@ -365,6 +367,12 @@ fn scan_running_docker_containers_if_alive(now_epoch: f64) -> Vec<TrackedResourc
             git_branch: None,
             command_line: format!("docker run {image}"),
             child_pids: Vec::new(),
+            service_manager: Some("Docker container".to_string()),
+            plain_purpose: if is_db {
+                "Docker database container. Stop only if no running stack needs it.".to_string()
+            } else {
+                "Running Docker container service.".to_string()
+            },
         });
     }
 

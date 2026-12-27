@@ -82,10 +82,21 @@ public struct TrackedResource: Identifiable, Codable, Sendable, Equatable {
     public let gitBranch: String?
     public let commandLine: String
     public let childPIDs: [Int32]
+    public let serviceManager: String?
+    public let plainPurpose: String
 
     public var primaryURL: URL? {
         guard category == .webUI, let port = primaryPort else { return nil }
         return URL(string: "http://127.0.0.1:\(port)")
+    }
+
+    public var brewStopCommand: String? {
+        guard let mgr = serviceManager,
+              mgr.hasPrefix("Homebrew ("),
+              let range = mgr.range(of: "brew services stop "),
+              let endIdx = mgr.lastIndex(of: ")")
+        else { return nil }
+        return String(mgr[range.lowerBound..<endIdx])
     }
 
     public func ageDays(relativeTo now: Date = Date()) -> Double {

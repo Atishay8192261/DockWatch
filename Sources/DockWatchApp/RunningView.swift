@@ -213,11 +213,14 @@ struct RunningView: View {
         let safeItems = items.filter { !$0.isProtected }
         let names = (protectedItems.isEmpty ? items : protectedItems).map(\.friendlyName).joined(separator: ", ")
 
+        let hasBrew = protectedItems.contains { $0.brewStopCommand != nil }
+        let brewHint = hasBrew ? " Homebrew services may auto-restart unless stopped via brew." : ""
+
         let warningText: String
         if !protectedItems.isEmpty && !safeItems.isEmpty {
-            warningText = "Selection includes protected database (\(names)) plus \(safeItems.count) regular item(s)."
+            warningText = "Selection includes protected database (\(names)) plus \(safeItems.count) regular item(s).\(brewHint)"
         } else if !protectedItems.isEmpty {
-            warningText = "Protected database (\(names)). Stopping a database may interrupt active data writes."
+            warningText = "Protected database (\(names)). Usually keep running; stopping may interrupt active writes.\(brewHint)"
         } else {
             warningText = "Heavy active task (\(names)). Make sure no unsaved work is running before stopping."
         }
@@ -231,6 +234,19 @@ struct RunningView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
+                if let brewCmd = protectedItems.first(where: { $0.brewStopCommand != nil })?.brewStopCommand {
+                    Button {
+                        vm.copyToClipboard(brewCmd, label: "brew stop command")
+                    } label: {
+                        Text("Copy brew stop")
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.orange.opacity(0.22), in: Capsule())
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
                 Spacer()
                 Button {
                     vm.cancelProtectedStop()
@@ -450,6 +466,29 @@ private struct ResourceRow: View {
     private var expandedDetails: some View {
         VStack(alignment: .leading, spacing: 5) {
             Divider().opacity(0.2)
+            if !item.plainPurpose.isEmpty {
+                HStack(alignment: .top, spacing: 5) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(item.isProtected ? .blue : .teal)
+                        .padding(.top, 1.5)
+                    Text(item.plainPurpose)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.88))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let brewCmd = item.brewStopCommand {
+                HStack(spacing: 5) {
+                    Image(systemName: "shippingbox.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.orange)
+                    Text("Managed by Homebrew — macOS auto-restarts if killed directly. Run `\(brewCmd)` to disable.")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.orange.opacity(0.95))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             HStack {
                 Text("Started: \(Formatters.exactDate(item.startDate))")
                 Spacer()
@@ -487,6 +526,14 @@ private struct ResourceRow: View {
                     .font(.system(size: 10, weight: .medium))
                     .buttonStyle(.plain)
                     .foregroundStyle(.teal)
+                }
+                if let brewCmd = item.brewStopCommand {
+                    Button("Copy brew stop") {
+                        onCopyCommand(brewCmd)
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.orange)
                 }
                 Button("Copy Command") {
                     onCopyCommand(item.commandLine)

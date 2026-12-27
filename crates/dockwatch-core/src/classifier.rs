@@ -10,6 +10,58 @@ pub struct ProcessClassification {
     pub is_system_process: bool,
     pub is_persistent_daemon: bool,
     pub is_relevant: bool,
+    pub service_manager: Option<String>,
+    pub plain_purpose: String,
+}
+
+fn detect_service_manager(lower_path: &str, lower_cmd: &str, exec_path: &str) -> (Option<String>, Option<String>) {
+    let formula = extract_brew_formula(exec_path).or_else(|| extract_brew_formula(lower_cmd));
+    if let Some(f) = formula {
+        return (Some(format!("Homebrew (brew services stop {f})")), Some(f));
+    }
+    if lower_cmd.contains("xpc_flags=1") || lower_path.contains("/library/launchdaemons/") {
+        return (Some("macOS launchd service".to_string()), None);
+    }
+    (None, None)
+}
+
+fn extract_brew_formula(input: &str) -> Option<String> {
+    for prefix in [
+        "/opt/homebrew/opt/",
+        "/usr/local/opt/",
+        "/opt/homebrew/cellar/",
+        "/usr/local/cellar/",
+        "/opt/homebrew/Cellar/",
+        "/usr/local/Cellar/",
+    ] {
+        if let Some(idx) = input.find(prefix) {
+            let rest = &input[idx + prefix.len()..];
+            if let Some(name) = rest.split('/').next()
+                && !name.is_empty()
+            {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn database_purpose(needle: &str) -> &'static str {
+    match needle {
+        "redis" | "redis-server" | "valkey" => {
+            "In-memory cache & job queue for local backends/workers. Uses tiny RAM when idle — usually keep running unless freeing its port."
+        }
+        "postgres" | "mysqld" | "mariadb" | "mongod" | "surreal" => {
+            "Local database storing your app data on disk. Keep running unless you are done with all projects using it."
+        }
+        "qdrant" | "chroma" | "weaviate" | "milvus" | "lancedb" => {
+            "Local vector store for AI embeddings & semantic search. Stop only if your AI project isn't using it."
+        }
+        "neo4j" => "Local graph database storing connected nodes/relationships.",
+        "meilisearch" | "typesense" => "Local full-text search engine for dev apps.",
+        "clickhouse" | "duckdb" => "Local analytical database engine.",
+        _ => "Local database engine. Leave running unless unused across projects.",
+    }
 }
 
 const SYSTEM_DAEMONS: &[&str] = &[
@@ -137,6 +189,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             is_system_process: true,
             is_persistent_daemon: true,
             is_relevant: false,
+            service_manager: None,
+            plain_purpose: "Operating system background service.".to_string(),
         };
     }
 
@@ -149,8 +203,12 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             is_system_process: true,
             is_persistent_daemon: true,
             is_relevant: false,
+            service_manager: None,
+            plain_purpose: "DockWatch resource monitor itself.".to_string(),
         };
     }
+
+    let (service_manager, brew_formula) = detect_service_manager(&lower_path, &lower_cmd, &raw.exec_path);
 
     // 1. Local AI models
     for (needle, label) in MODEL_SIGNATURES {
@@ -167,6 +225,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                     is_system_process: false,
                     is_persistent_daemon: true,
                     is_relevant: true,
+                    service_manager: None,
+                    plain_purpose: "Ollama Mac desktop chat app interface.".to_string(),
                 };
             }
 
@@ -189,6 +249,16 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                 project_context(&raw.cwd, git_branch, "Local AI server")
             };
 
+            let plain_purpose = if is_runner {
+                "Active AI model engine spawned by Ollama to answer prompts."
+            } else if is_primary_ollama {
+                "Main local AI runtime waiting for requests (0 VRAM used while asleep)."
+            } else if *needle == "ollama" {
+                "Secondary Ollama server process. Safe to stop if leftover from another session."
+            } else {
+                "Local AI model inference server."
+            };
+
             return ProcessClassification {
                 friendly_name: display_label.to_string(),
                 subtitle: detail,
@@ -197,6 +267,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                 is_system_process: false,
                 is_persistent_daemon: is_primary_ollama || is_runner,
                 is_relevant: true,
+                service_manager: service_manager.clone(),
+                plain_purpose: plain_purpose.to_string(),
             };
         }
     }
@@ -205,7 +277,13 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
     for (needle, label) in DATABASE_SIGNATURES {
         if combined.contains(needle) {
             let folder = short_project_folder(&raw.cwd);
-            let detail = if folder.is_empty() {
+            let detail = if let Some(ref f) = brew_formula {
+                if folder.is_empty() {
+                    format!("Homebrew service ({f})")
+                } else {
+                    format!("Homebrew • {folder}")
+                }
+            } else if folder.is_empty() {
                 "Local database engine".to_string()
             } else {
                 format!("Data folder: {folder}")
@@ -218,6 +296,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                 is_system_process: false,
                 is_persistent_daemon: true,
                 is_relevant: true,
+                service_manager: service_manager.clone(),
+                plain_purpose: database_purpose(needle).to_string(),
             };
         }
     }
@@ -255,6 +335,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                     is_system_process: false,
                     is_persistent_daemon: false,
                     is_relevant: true,
+                    service_manager: service_manager.clone(),
+                    plain_purpose: "Local web frontend/notebook server. Click Open to view or Stop if you're done with that project.".to_string(),
                 };
             }
         }
@@ -279,6 +361,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             is_system_process: false,
             is_persistent_daemon: false,
             is_relevant: true,
+            service_manager: None,
+            plain_purpose: "Claude AI coding session or helper. Safe to stop if that session/worktree is closed.".to_string(),
         };
     }
 
@@ -301,6 +385,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             is_system_process: false,
             is_persistent_daemon: false,
             is_relevant: true,
+            service_manager: None,
+            plain_purpose: "AI tool/plugin connector (MCP) spawned for Claude, Cursor, or Codex.".to_string(),
         };
     }
 
@@ -314,6 +400,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             is_system_process: false,
             is_persistent_daemon: true,
             is_relevant: true,
+            service_manager: None,
+            plain_purpose: "Android phone/emulator USB bridge. Uses minimal RAM and stays ready silently.".to_string(),
         };
     }
 
@@ -343,6 +431,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                 is_system_process: true,
                 is_persistent_daemon: true,
                 is_relevant: false,
+                service_manager: None,
+                plain_purpose: "Internal helper port owned by an open desktop app.".to_string(),
             };
         }
 
@@ -383,6 +473,13 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             is_system_process: false,
             is_persistent_daemon: false,
             is_relevant: true,
+            service_manager: service_manager.clone(),
+            plain_purpose: if is_ui {
+                "Local browser UI dev server. Stop if that project is finished."
+            } else {
+                "Local HTTP/API server holding a network port open. Safe to stop if leftover from an old terminal."
+            }
+            .to_string(),
         };
     }
 
@@ -431,6 +528,13 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             is_system_process: false,
             is_persistent_daemon: is_gui_bundle,
             is_relevant: true,
+            service_manager,
+            plain_purpose: if is_orphan {
+                "Original terminal closed and left this worker behind. Usually safe to stop."
+            } else {
+                "Active background dev script or worker."
+            }
+            .to_string(),
         };
     }
 
@@ -442,6 +546,8 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
         is_system_process: true,
         is_persistent_daemon: false,
         is_relevant: false,
+        service_manager: None,
+        plain_purpose: "System or desktop background process.".to_string(),
     }
 }
 
