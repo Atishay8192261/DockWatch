@@ -38,6 +38,7 @@ public enum HealthTone: String, Codable, Sendable {
 }
 
 public enum SortMode: String, CaseIterable, Sendable, Identifiable {
+    case needsAttention = "Left Behind First"
     case oldestFirst = "Oldest First"
     case newestFirst = "Newest First"
     case heaviestRAM = "Most RAM"
@@ -47,11 +48,11 @@ public enum SortMode: String, CaseIterable, Sendable, Identifiable {
 
 public enum FilterScope: String, CaseIterable, Sendable, Identifiable {
     case all = "All"
-    case models = "Models"
-    case databases = "Databases"
+    case needsAttention = "Left Behind"
+    case databases = "DBs"
+    case models = "AI"
     case webUI = "Web UI"
     case servers = "Servers"
-    case orphaned = "Orphaned"
 
     public var id: String { rawValue }
 }
@@ -70,6 +71,7 @@ public struct TrackedResource: Identifiable, Codable, Sendable, Equatable {
     public let isOrphaned: Bool
     public let isProtected: Bool
     public let isSystemProcess: Bool
+    public let isPersistentDaemon: Bool
     public let isDockerContainer: Bool
     public let dockerContainerID: String?
     public let activeClientCount: Int
@@ -86,15 +88,21 @@ public struct TrackedResource: Identifiable, Codable, Sendable, Equatable {
         return URL(string: "http://127.0.0.1:\(port)")
     }
 
-    public var tone: HealthTone {
-        if isOrphaned { return .orphaned }
-        if category == .database { return .protectedDB }
-        if activeClientCount > 0 { return .active }
-        return .idle
-    }
-
     public func ageDays(relativeTo now: Date = Date()) -> Double {
         max(0, now.timeIntervalSince(startDate)) / 86_400.0
+    }
+
+    /// Single consistent definition used everywhere: badge, counts, filter, and Select Left Behind.
+    public func needsAttention(relativeTo now: Date = Date()) -> Bool {
+        if isProtected || isPersistentDaemon || category == .database { return false }
+        return isOrphaned || (ageDays(relativeTo: now) >= 6.0 && activeClientCount == 0)
+    }
+
+    public var tone: HealthTone {
+        if isProtected || category == .database { return .protectedDB }
+        if needsAttention() { return .orphaned }
+        if activeClientCount > 0 { return .active }
+        return .idle
     }
 }
 

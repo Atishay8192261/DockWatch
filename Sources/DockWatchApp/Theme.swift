@@ -27,8 +27,14 @@ enum Formatters {
         return df
     }()
 
-    static func memory(_ bytes: UInt64) -> String {
-        if bytes == 0 { return "—" }
+    private static let integerFormatter: NumberFormatter = {
+        let nf = NumberFormatter()
+        nf.numberStyle = .decimal
+        return nf
+    }()
+
+    static func memory(_ bytes: UInt64, isDocker: Bool = false) -> String {
+        if bytes == 0 { return isDocker ? "Docker" : "—" }
         let mb = Double(bytes) / 1_048_576.0
         if mb >= 1024 {
             return String(format: "%.1f GB", mb / 1024.0)
@@ -38,13 +44,17 @@ enum Formatters {
 
     static func ageBadge(_ date: Date, now: Date = Date()) -> String {
         let secs = max(0, now.timeIntervalSince(date))
-        if secs < 60 { return "just now" }
+        if secs < 60 { return "now" }
         let mins = Int(secs / 60)
         if mins < 60 { return "\(mins)m" }
         let hours = mins / 60
         if hours < 24 { return "\(hours)h" }
         let days = hours / 24
         return "\(days)d"
+    }
+
+    static func count(_ value: Int) -> String {
+        integerFormatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 
     static func exactDate(_ date: Date) -> String {
@@ -81,12 +91,12 @@ extension HealthTone {
         }
     }
 
-    var badgeLabel: String {
+    var pillLabel: String {
         switch self {
         case .active: return "Active"
-        case .idle: return "Idle"
-        case .orphaned: return "Orphaned"
-        case .protectedDB: return "Database"
+        case .idle: return "Standing By"
+        case .orphaned: return "Left Behind"
+        case .protectedDB: return "Protected DB"
         }
     }
 }
@@ -97,7 +107,7 @@ extension ResourceCategory {
         case .model: return .purple
         case .database: return .blue
         case .webUI: return .teal
-        case .server: return .indigo
+        case .server: return .secondary
         case .worker: return .orange
         }
     }

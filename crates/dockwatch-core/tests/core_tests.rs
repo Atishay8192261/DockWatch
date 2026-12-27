@@ -53,7 +53,68 @@ fn classifies_postgres_vite_fastapi_and_ollama() {
     };
     let vc = classify(&vite, Some("main"));
     assert_eq!(vc.category, ResourceCategory::WebUI);
-    assert_eq!(vc.friendly_name, "Vite Web UI");
+    assert_eq!(vc.friendly_name, "Vite Web UI (frontend)");
+
+    let adb = RawProcessSnapshot {
+        pid: 18128,
+        ppid: 1,
+        start_epoch_sec: 1_700_000_000.0,
+        rss_bytes: 2 * 1024 * 1024,
+        cpu_total_ms: 10,
+        name: "adb".to_string(),
+        exec_path: "/usr/local/bin/adb".to_string(),
+        cwd: "/".to_string(),
+        cmdline: "adb -L tcp:5037 fork-server server".to_string(),
+        listening_ports: vec![5037],
+        established_remote_ports: vec![],
+    };
+    let ac = classify(&adb, None);
+    assert!(ac.is_persistent_daemon);
+
+    let adb_resource = dockwatch_core::models::TrackedResource {
+        id: "pid:18128:1700000000".to_string(),
+        pid: 18128,
+        ppid: 1,
+        friendly_name: ac.friendly_name.clone(),
+        subtitle: ac.subtitle.clone(),
+        category: ac.category,
+        ports: vec![5037],
+        primary_port: Some(5037),
+        start_date: 1_700_000_000.0,
+        rss_bytes: 2 * 1024 * 1024,
+        is_orphaned: false,
+        is_protected: ac.is_protected,
+        is_system_process: ac.is_system_process,
+        is_persistent_daemon: ac.is_persistent_daemon,
+        is_docker_container: false,
+        docker_container_id: None,
+        active_client_count: 0,
+        spawned_by: None,
+        last_client_app: None,
+        last_active_at: 1_700_000_000.0,
+        working_directory: "/".to_string(),
+        git_branch: None,
+        command_line: "adb -L tcp:5037 fork-server server".to_string(),
+        child_pids: Vec::new(),
+    };
+    assert!(!adb_resource.needs_attention(1_702_000_000.0));
+
+    let ollama_gui = RawProcessSnapshot {
+        pid: 50300,
+        ppid: 1,
+        start_epoch_sec: 1_700_000_000.0,
+        rss_bytes: 77 * 1024 * 1024,
+        cpu_total_ms: 40,
+        name: "Ollama".to_string(),
+        exec_path: "/Applications/Ollama.app/Contents/MacOS/Ollama".to_string(),
+        cwd: "/".to_string(),
+        cmdline: "/Applications/Ollama.app/Contents/MacOS/Ollama".to_string(),
+        listening_ports: vec![54295],
+        established_remote_ports: vec![],
+    };
+    let og = classify(&ollama_gui, None);
+    assert_eq!(og.category, ResourceCategory::Server);
+    assert!(og.is_persistent_daemon);
 
     let ollama = RawProcessSnapshot {
         pid: 50252,

@@ -20,30 +20,38 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// List running servers, databases, Web UIs, models, and orphaned background processes
+    /// List running servers, databases, Web UIs, models, and left-behind background processes
     Ls {
+        /// Filter by resource category
         #[arg(long, value_enum)]
         category: Option<CategoryArg>,
+        /// Show only left-behind (orphaned or 6d+ idle) resources
         #[arg(long)]
         orphans: bool,
+        /// Include OS/system and desktop app ports
         #[arg(long)]
         system: bool,
+        /// Output machine-readable JSON instead of a table
         #[arg(long)]
         json: bool,
     },
     /// Show loaded local models, TTFT wait time, decode speed, and recent runs/chats
     Ai {
+        /// Output machine-readable JSON
         #[arg(long)]
         json: bool,
     },
-    /// Safely stop processes by PID/port or clean all orphaned background tasks
+    /// Safely stop processes by PID/port or clean all left-behind background tasks
     Kill {
         /// PID or listening port (optional when using --orphans)
         target: Option<String>,
+        /// Clean all left-behind (orphaned or 6d+ idle) non-DB resources
         #[arg(long)]
         orphans: bool,
+        /// Send immediate SIGKILL/force kill instead of graceful SIGTERM
         #[arg(long)]
         force: bool,
+        /// Skip interactive confirmation prompt
         #[arg(long, short)]
         yes: bool,
     },
@@ -77,11 +85,6 @@ fn main() {
         }) => {
             let now = now_epoch();
             let mut items = engine.scan(system);
-            items.sort_by(|a, b| {
-                b.is_orphaned
-                    .cmp(&a.is_orphaned)
-                    .then_with(|| a.start_date.total_cmp(&b.start_date))
-            });
 
             if let Some(cat) = category {
                 let wanted = match cat {
@@ -94,16 +97,18 @@ fn main() {
                 items.retain(|r| r.category == wanted);
             }
             if orphans {
-                items.retain(|r| {
-                    r.is_orphaned
-                        || (r.category != ResourceCategory::Database && r.age_days(now) >= 6.0)
-                });
+                items.retain(|r| r.needs_attention(now));
             }
 
             if json {
+                items.sort_by(|a, b| {
+                    a.start_date
+                        .total_cmp(&b.start_date)
+                        .then_with(|| a.pid.cmp(&b.pid))
+                });
                 println!("{}", serde_json::to_string_pretty(&items).unwrap());
             } else {
-                print_resources_table(&items, now);
+                print_resources_table(&items, now, orphans);
             }
         }
         Some(Commands::Ai { json }) => {
@@ -113,6 +118,12 @@ fn main() {
                 println!("{}", serde_json::to_string_pretty(&snap).unwrap());
                 return;
             }
+
+            let ai_servers: Vec<&TrackedResource> = resources
+                .iter()
+                .filter(|r| r.category == ResourceCategory::Model)
+                .collect();
+
             println!("Local AI Models Awake: {}", snap.loaded_models.len());
             for m in &snap.loaded_models {
                 println!(
@@ -122,6 +133,16 @@ fn main() {
                     m.port,
                     fmt_mem(m.vram_bytes)
                 );
+            }
+            if snap.loaded_models.is_empty() && !ai_servers.is_empty() {
+                println!("AI Runtimes Running (idle, 0 models loaded in VRAM):");
+                for s in ai_servers {
+                    let port = s
+                        .primary_port
+                        .map(|p| format!(":{p}"))
+                        .unwrap_or_else(|| "—".to_string());
+                    println!("  • {} ({port}) — {}", s.friendly_name, fmt_mem(s.rss_bytes));
+                }
             }
             if let Some(tok) = snap.active_streaming_tok_per_sec {
                 println!("Live Streaming Speed: {tok:.1} tok/s");
@@ -136,16 +157,22 @@ fn main() {
                     latest.speed_label()
                 );
             }
+
             println!("\nRecent AI Runs ({}):", snap.recent_runs.len().min(8));
-            for r in snap.recent_runs.iter().take(8) {
-                println!(
-                    "  • {}  {}->{} tok  {:.2}s wait  {:.1} tok/s",
-                    r.endpoint,
-                    r.prompt_tokens,
-                    r.generated_tokens,
-                    r.ttft_seconds(),
-                    r.decode_tokens_per_sec
-                );
+            if snap.recent_runs.is_empty() {
+                println!("  No recent inference logs found yet (checked ~/.ollama/logs/server.log).");
+            } else {
+                for r in snap.recent_runs.iter().take(8) {
+                    println!(
+                        "  • {}  {}  {}->{} tok  {:.2}s wait  {:.1} tok/s",
+                        r.model_name,
+                        r.endpoint,
+                        r.prompt_tokens,
+                        r.generated_tokens,
+                        r.ttft_seconds(),
+                        r.decode_tokens_per_sec
+                    );
+                }
             }
             if !snap.local_chats.is_empty() {
                 println!("\nLocal Ollama Chats ({}):", snap.local_chats.len().min(5));
@@ -165,10 +192,7 @@ fn main() {
             let targets: Vec<TrackedResource> = if orphans {
                 items
                     .into_iter()
-                    .filter(|r| {
-                        r.is_orphaned
-                            || (r.category != ResourceCategory::Database && r.age_days(now) >= 6.0)
-                    })
+                    .filter(|r| r.needs_attention(now))
                     .collect()
             } else if let Some(ref t) = target {
                 let num = t.trim_start_matches(':').parse::<i32>().ok();
@@ -201,45 +225,136 @@ fn main() {
     }
 }
 
-fn print_resources_table(items: &[TrackedResource], now: f64) {
+fn print_resources_table(items: &[TrackedResource], now: f64, orphans_only: bool) {
     if items.is_empty() {
         println!("No matching background servers, databases, or orphaned tasks found.");
         return;
     }
+
+    let total_ram: u64 = items.iter().map(|r| r.rss_bytes).sum();
+    let mut attention: Vec<&TrackedResource> = items.iter().filter(|r| r.needs_attention(now)).collect();
+    let mut active: Vec<&TrackedResource> = items.iter().filter(|r| !r.needs_attention(now)).collect();
+
+    attention.sort_by(|a, b| {
+        a.start_date
+            .total_cmp(&b.start_date)
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+    active.sort_by(|a, b| {
+        a.start_date
+            .total_cmp(&b.start_date)
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+
     println!(
-        "{:<15} {:<24} {:<8} {:<12} {:<8} {}",
-        "CATEGORY", "NAME", "PORT", "STARTED", "RAM", "OWNER / CONTEXT"
+        "DockWatch: {} running ({}) • {} left behind",
+        items.len(),
+        fmt_mem(total_ram),
+        attention.len()
     );
-    for r in items {
-        let port = r
-            .primary_port
-            .map(|p| format!(":{p}"))
-            .unwrap_or_else(|| "—".to_string());
-        let date = DateTime::from_timestamp(r.start_date as i64, 0)
-            .map(|dt| dt.with_timezone(&Local).format("%b %d").to_string())
-            .unwrap_or_else(|| "—".to_string());
-        let days = ((now - r.start_date).max(0.0) / 3600.0) as u64;
-        let age = if days >= 24 {
-            format!("{date} ({}d)", days / 24)
+
+    if !attention.is_empty() {
+        println!("\n── Left Behind (Oldest First) ──");
+        print_table_header();
+        for r in attention {
+            print_resource_row(r, now);
+        }
+    }
+
+    if !orphans_only && !active.is_empty() {
+        println!("\n── Active, Daemons & Protected Databases (Oldest First) ──");
+        print_table_header();
+        for r in active {
+            print_resource_row(r, now);
+        }
+    }
+}
+
+fn print_table_header() {
+    println!(
+        "{:<7} {:<10} {:<28} {:<8} {:<15} {:<8} {}",
+        "PID", "TYPE", "NAME", "PORT", "STARTED", "RAM", "OWNER / CONTEXT"
+    );
+}
+
+fn print_resource_row(r: &TrackedResource, now: f64) {
+    let pid_col = if r.pid > 0 {
+        r.pid.to_string()
+    } else {
+        "docker".to_string()
+    };
+    let cat_short = match r.category {
+        ResourceCategory::Model => "AI Model",
+        ResourceCategory::Database => "Database",
+        ResourceCategory::WebUI => "Web UI",
+        ResourceCategory::Server => "Server",
+        ResourceCategory::Worker => "Worker",
+    };
+    let port = r
+        .primary_port
+        .map(|p| format!(":{p}"))
+        .unwrap_or_else(|| "—".to_string());
+    let date = DateTime::from_timestamp(r.start_date as i64, 0)
+        .map(|dt| dt.with_timezone(&Local).format("%b %d").to_string())
+        .unwrap_or_else(|| "—".to_string());
+    let hours = ((now - r.start_date).max(0.0) / 3600.0) as u64;
+    let age = if hours >= 24 {
+        format!("{date} ({}d)", hours / 24)
+    } else {
+        format!("{date} ({hours}h)")
+    };
+
+    let mut ctx_parts = Vec::new();
+    if r.is_orphaned {
+        ctx_parts.push("Orphaned".to_string());
+    }
+    if let Some(ref s) = r.spawned_by {
+        if let Some(ref c) = r.last_client_app {
+            ctx_parts.push(format!("{s} -> {c}"));
         } else {
-            format!("{date} ({days}h)")
-        };
-        let owner = match (&r.spawned_by, &r.last_client_app, r.is_orphaned) {
-            (Some(s), Some(c), _) => format!("{s} -> {c}"),
-            (Some(s), None, true) => format!("Orphaned ({s})"),
-            (Some(s), None, false) => s.clone(),
-            (None, None, true) => "Orphaned".to_string(),
-            _ => r.subtitle.clone(),
-        };
-        println!(
-            "{:<15} {:<24} {:<8} {:<12} {:<8} {}",
-            r.category.simple_label(),
-            r.friendly_name.chars().take(24).collect::<String>(),
-            port,
-            age,
-            fmt_mem(r.rss_bytes),
-            owner
-        );
+            ctx_parts.push(s.clone());
+        }
+    } else if let Some(ref c) = r.last_client_app {
+        ctx_parts.push(format!("Last: {c}"));
+    }
+    if !r.subtitle.is_empty() && !r.subtitle.starts_with("Listening on :") {
+        ctx_parts.push(r.subtitle.clone());
+    }
+    let owner = if ctx_parts.is_empty() {
+        r.working_directory.clone()
+    } else {
+        ctx_parts.join(" • ")
+    };
+
+    println!(
+        "{:<7} {:<10} {:<28} {:<8} {:<15} {:<8} {}",
+        pid_col,
+        cat_short,
+        truncate_name(&r.friendly_name, 27),
+        port,
+        age,
+        if r.is_docker_container && r.rss_bytes == 0 {
+            "Docker".to_string()
+        } else {
+            fmt_mem(r.rss_bytes)
+        },
+        owner
+    );
+}
+
+fn truncate_name(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        return s.to_string();
+    }
+    if s.ends_with(')') && max_chars >= 3 {
+        let head: String = chars.iter().take(max_chars - 2).collect();
+        format!("{head}…)")
+    } else if max_chars >= 2 {
+        let head: String = chars.iter().take(max_chars - 1).collect();
+        format!("{head}…")
+    } else {
+        chars.into_iter().take(max_chars).collect()
     }
 }
 

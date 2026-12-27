@@ -12,16 +12,17 @@ final class DockWatchViewModel {
 
     var activePage: AppPage = .running
     var filterScope: FilterScope = .all
-    var sortMode: SortMode = .oldestFirst
+    var sortMode: SortMode = .needsAttention
     var searchText: String = ""
     var showSystemProcesses: Bool = false
 
-    var isPinnedToDesktop: Bool = true
+    var isPinnedToDesktop: Bool = UserDefaults.standard.object(forKey: "DockWatchPinnedToDesktop") as? Bool ?? true
     var isPanelVisible: Bool = true
     var isScreenAsleep: Bool = false
 
     var localAI: LocalAISnapshot = .empty
     var pendingProtectedStop: [TrackedResource]?
+    var retryForceTargets: [TrackedResource]?
     var statusBanner: String?
     var lastUpdatedAt: Date = Date()
     var isRefreshing: Bool = false
@@ -76,41 +77,53 @@ final class DockWatchViewModel {
         self.expandedIDs = self.expandedIDs.intersection(liveIDs)
         self.localAI = aiSnap
         self.lastUpdatedAt = Date()
-        self.onStatusSummaryChanged?(scanned.count, orphanedCount, aiSnap.loadedModels.count)
+        self.onStatusSummaryChanged?(scanned.count, attentionCount, aiSnap.loadedModels.count)
+    }
+
+    func count(for scope: FilterScope) -> Int {
+        let now = Date()
+        switch scope {
+        case .all: return resources.count
+        case .needsAttention: return resources.filter { $0.needsAttention(relativeTo: now) }.count
+        case .databases: return resources.filter { $0.category == .database }.count
+        case .models: return resources.filter { $0.category == .model }.count
+        case .webUI: return resources.filter { $0.category == .webUI }.count
+        case .servers: return resources.filter { $0.category == .server || $0.category == .worker }.count
+        }
     }
 
     var filteredResources: [TrackedResource] {
+        let now = Date()
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let filtered = resources.filter { item in
             switch filterScope {
             case .all: break
-            case .models: if item.category != .model { return false }
+            case .needsAttention: if !item.needsAttention(relativeTo: now) { return false }
             case .databases: if item.category != .database { return false }
+            case .models: if item.category != .model { return false }
             case .webUI: if item.category != .webUI { return false }
             case .servers: if item.category != .server && item.category != .worker { return false }
-            case .orphaned:
-                if !item.isOrphaned && (item.category == .database || item.ageDays() < 6.0) {
-                    return false
-                }
             }
 
             if !query.isEmpty {
-                let portStr = item.ports.map(String.init).joined(separator: " ")
-                let haystack = "\(item.friendlyName) \(item.subtitle) \(portStr) \(item.spawnedBy ?? "") \(item.lastClientApp ?? "") \(item.workingDirectory) \(item.gitBranch ?? "")".lowercased()
+                let portStr = item.ports.map { String($0) }.joined(separator: " ")
+                let haystack = "\(item.pid) \(item.friendlyName) \(item.subtitle) \(portStr) \(item.spawnedBy ?? "") \(item.lastClientApp ?? "") \(item.workingDirectory) \(item.gitBranch ?? "")".lowercased()
                 if !haystack.contains(query) { return false }
             }
             return true
         }
 
         switch sortMode {
-        case .oldestFirst:
+        case .needsAttention:
             return filtered.sorted { lhs, rhs in
-                if lhs.isOrphaned != rhs.isOrphaned {
-                    return lhs.isOrphaned && !rhs.isOrphaned
-                }
+                let la = lhs.needsAttention(relativeTo: now)
+                let ra = rhs.needsAttention(relativeTo: now)
+                if la != ra { return la && !ra }
                 return lhs.startDate < rhs.startDate
             }
+        case .oldestFirst:
+            return filtered.sorted { $0.startDate < $1.startDate }
         case .newestFirst:
             return filtered.sorted { $0.startDate > $1.startDate }
         case .heaviestRAM:
@@ -122,12 +135,17 @@ final class DockWatchViewModel {
         resources.reduce(0) { $0 + $1.rssBytes }
     }
 
-    var orphanedResources: [TrackedResource] {
-        resources.filter { $0.isOrphaned || ($0.category != .database && $0.ageDays() >= 6.0 && $0.activeClientCount == 0) }
+    var attentionResources: [TrackedResource] {
+        let now = Date()
+        return resources.filter { $0.needsAttention(relativeTo: now) }
     }
 
-    var orphanedCount: Int {
-        orphanedResources.count
+    var attentionCount: Int {
+        attentionResources.count
+    }
+
+    var idleAIRuntimes: [TrackedResource] {
+        resources.filter { $0.category == .model && !$0.ports.isEmpty }
     }
 
     var selectedResources: [TrackedResource] {
@@ -146,9 +164,13 @@ final class DockWatchViewModel {
         }
     }
 
-    func selectAllOrphaned() {
-        filterScope = .orphaned
-        selectedIDs = Set(orphanedResources.map(\.id))
+    func selectAllAttention() {
+        filterScope = .needsAttention
+        selectedIDs = Set(attentionResources.map(\.id))
+    }
+
+    func selectAllVisible() {
+        selectedIDs = Set(filteredResources.map(\.id))
     }
 
     func clearSelection() {
@@ -156,7 +178,7 @@ final class DockWatchViewModel {
     }
 
     func requestStop(_ resource: TrackedResource, force: Bool = false) {
-        if resource.isProtected && !force {
+        if (resource.isProtected || resource.rssBytes >= 500 * 1024 * 1024) && !force {
             pendingProtectedStop = [resource]
             return
         }
@@ -166,14 +188,23 @@ final class DockWatchViewModel {
     func requestStopSelected() {
         let targets = selectedResources
         guard !targets.isEmpty else { return }
-        if targets.contains(where: \.isProtected) {
+        if targets.contains(where: { $0.isProtected || $0.rssBytes >= 500 * 1024 * 1024 }) {
             pendingProtectedStop = targets
             return
         }
         executeStop(targets, force: false)
     }
 
-    func confirmProtectedStop() {
+    func confirmStopSafeOnly() {
+        guard let targets = pendingProtectedStop else { return }
+        let safe = targets.filter { !$0.isProtected }
+        pendingProtectedStop = nil
+        if !safe.isEmpty {
+            executeStop(safe, force: false)
+        }
+    }
+
+    func confirmStopAll() {
         guard let targets = pendingProtectedStop else { return }
         pendingProtectedStop = nil
         executeStop(targets, force: false)
@@ -183,6 +214,12 @@ final class DockWatchViewModel {
         pendingProtectedStop = nil
     }
 
+    func forceStopPending() {
+        guard let targets = retryForceTargets else { return }
+        retryForceTargets = nil
+        executeStop(targets, force: true)
+    }
+
     private func executeStop(_ targets: [TrackedResource], force: Bool) {
         Task {
             let results = await Task.detached(priority: .userInitiated) {
@@ -190,16 +227,18 @@ final class DockWatchViewModel {
             }.value
 
             let okCount = results.filter(\.succeeded).count
-            let failed = results.filter { !$0.succeeded }
-            if let firstErr = failed.first?.message, okCount == 0 {
-                showBanner(firstErr)
-            } else if failed.isEmpty {
+            let failedIDs = Set(results.filter { !$0.succeeded }.map(\.resourceID))
+            let failedTargets = targets.filter { failedIDs.contains($0.id) }
+
+            if failedTargets.isEmpty {
+                retryForceTargets = nil
                 showBanner(okCount == 1 ? (results.first?.message ?? "Stopped") : "Stopped \(okCount) background items")
             } else {
-                showBanner("Stopped \(okCount), \(failed.count) needed Force Stop")
+                retryForceTargets = failedTargets
+                showBanner("Stopped \(okCount), \(failedTargets.count) still running — Force Stop?")
             }
 
-            selectedIDs.subtract(targets.map(\.id))
+            selectedIDs.subtract(targets.filter { !failedIDs.contains($0.id) }.map(\.id))
             try? await Task.sleep(for: .milliseconds(350))
             await refreshNow()
         }
@@ -224,8 +263,20 @@ final class DockWatchViewModel {
         NSWorkspace.shared.open(url)
     }
 
+    func revealInFinder(_ path: String) {
+        guard !path.isEmpty else { return }
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+    }
+
+    func copyToClipboard(_ text: String, label: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        showBanner("Copied \(label)")
+    }
+
     func togglePinnedMode() {
         isPinnedToDesktop.toggle()
+        UserDefaults.standard.set(isPinnedToDesktop, forKey: "DockWatchPinnedToDesktop")
         onWindowLevelChanged?(isPinnedToDesktop)
     }
 
@@ -237,9 +288,10 @@ final class DockWatchViewModel {
         bannerTask?.cancel()
         statusBanner = text
         bannerTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             self?.statusBanner = nil
+            self?.retryForceTargets = nil
         }
     }
 }

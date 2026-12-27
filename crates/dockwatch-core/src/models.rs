@@ -67,6 +67,7 @@ pub struct TrackedResource {
     pub is_orphaned: bool,
     pub is_protected: bool,
     pub is_system_process: bool,
+    pub is_persistent_daemon: bool,
     pub is_docker_container: bool,
     #[serde(rename = "dockerContainerID")]
     pub docker_container_id: Option<String>,
@@ -84,6 +85,18 @@ pub struct TrackedResource {
 impl TrackedResource {
     pub fn age_days(&self, now_epoch_sec: f64) -> f64 {
         (now_epoch_sec - self.start_date).max(0.0) / 86_400.0
+    }
+
+    /// Unified rule across core, CLI, TUI, and macOS app:
+    /// true when detached (non-DB/non-daemon) OR idle >= 6 days with zero active clients.
+    pub fn needs_attention(&self, now_epoch_sec: f64) -> bool {
+        if self.is_protected
+            || self.is_persistent_daemon
+            || self.category == ResourceCategory::Database
+        {
+            return false;
+        }
+        self.is_orphaned || (self.age_days(now_epoch_sec) >= 6.0 && self.active_client_count == 0)
     }
 }
 

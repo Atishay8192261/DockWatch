@@ -1,10 +1,13 @@
 use crate::models::{LoadedLLMModel, ResourceCategory, TrackedResource};
 use chrono::DateTime;
 use serde::Deserialize;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct LLMClient {
     agent: ureq::Agent,
+    loaded_since: Mutex<HashMap<String, f64>>,
 }
 
 impl Default for LLMClient {
@@ -14,6 +17,7 @@ impl Default for LLMClient {
             .build();
         Self {
             agent: config.into(),
+            loaded_since: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -22,6 +26,11 @@ impl LLMClient {
     /// Probes ONLY already-listening ports discovered by ProcessScanner. Never wakes stopped servers.
     pub fn fetch_loaded_models(&self, resources: &[TrackedResource]) -> Vec<LoadedLLMModel> {
         let mut loaded = Vec::new();
+        let now_epoch = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+
         for res in resources {
             if res.category != ResourceCategory::Model || res.ports.is_empty() {
                 continue;
@@ -35,13 +44,15 @@ impl LLMClient {
                         && let Ok(parsed) = serde_json::from_str::<OllamaPSResponse>(&body)
                     {
                         for m in parsed.models {
+                            let model_id = format!("ollama:{port}:{}", m.name);
                             let expires_at = m
                                 .expires_at
                                 .as_deref()
                                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                                 .map(|d| d.timestamp() as f64);
+                            let first_loaded = self.record_first_loaded(&model_id, now_epoch);
                             loaded.push(LoadedLLMModel {
-                                id: format!("ollama:{port}:{}", m.name),
+                                id: model_id,
                                 name: m.name,
                                 runtime: "Ollama".to_string(),
                                 port,
@@ -54,7 +65,7 @@ impl LLMClient {
                                     .and_then(|d| d.quantization_level.clone()),
                                 context_length: m.context_length,
                                 expires_at,
-                                started_at: Some(res.start_date),
+                                started_at: Some(first_loaded),
                                 pid: Some(res.pid),
                             });
                         }
@@ -70,8 +81,10 @@ impl LLMClient {
                         && let Ok(parsed) = serde_json::from_str::<OpenAIModelsResponse>(&body)
                     {
                         for m in parsed.data {
+                            let model_id = format!("openai:{port}:{}", m.id);
+                            let first_loaded = self.record_first_loaded(&model_id, now_epoch);
                             loaded.push(LoadedLLMModel {
-                                id: format!("openai:{port}:{}", m.id),
+                                id: model_id,
                                 name: m.id,
                                 runtime: res.friendly_name.clone(),
                                 port,
@@ -81,7 +94,7 @@ impl LLMClient {
                                 quantization: None,
                                 context_length: None,
                                 expires_at: None,
-                                started_at: Some(res.start_date),
+                                started_at: Some(first_loaded),
                                 pid: Some(res.pid),
                             });
                         }
@@ -89,7 +102,19 @@ impl LLMClient {
                 }
             }
         }
+
+        // Forget unloaded models so next load starts uptime at 0s
+        let active_ids: HashSet<&str> = loaded.iter().map(|m| m.id.as_str()).collect();
+        if let Ok(mut map) = self.loaded_since.lock() {
+            map.retain(|k, _| active_ids.contains(k.as_str()));
+        }
+
         loaded
+    }
+
+    fn record_first_loaded(&self, model_id: &str, now_epoch: f64) -> f64 {
+        let mut map = self.loaded_since.lock().unwrap_or_else(|e| e.into_inner());
+        *map.entry(model_id.to_string()).or_insert(now_epoch)
     }
 
     pub fn unload_ollama_model(&self, model_name: &str, port: u16) -> bool {

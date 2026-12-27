@@ -1,6 +1,8 @@
+import DockWatchCore
 import SwiftUI
 
 struct OnboardingOverlayView: View {
+    @Bindable var vm: DockWatchViewModel
     @Binding var isPresented: Bool
     @Binding var launchAtLogin: Bool
     let onToggleLaunchAtLogin: () -> Bool
@@ -9,65 +11,72 @@ struct OnboardingOverlayView: View {
     @State private var step: Int = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Welcome to DockWatch", systemImage: "sparkles")
                     .font(.system(size: 13.5, weight: .bold, design: .rounded))
                     .foregroundStyle(.teal)
                 Spacer()
-                Text("Step \(step + 1) of 3")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Button("Skip Tour") {
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { idx in
+                        Circle()
+                            .fill(idx == step ? Color.teal : Color.primary.opacity(0.22))
+                            .frame(width: 6, height: 6)
+                    }
+                }
+                Button("Skip") {
                     finishOnboarding()
                 }
                 .font(.system(size: 11, weight: .semibold))
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .padding(.leading, 8)
             }
 
-            Divider().opacity(0.25)
+            Divider().opacity(0.22)
 
-            ScrollView {
-                Group {
-                    if step == 0 {
-                        stepOneView
-                    } else if step == 1 {
-                        stepTwoView
-                    } else {
-                        stepThreeView
-                    }
+            Group {
+                if step == 0 {
+                    stepOneView
+                } else if step == 1 {
+                    stepTwoView
+                } else {
+                    stepThreeView
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            Divider().opacity(0.25)
+            Divider().opacity(0.22)
 
             HStack {
                 if step > 0 {
-                    Button("Back") {
+                    Button {
                         step -= 1
+                    } label: {
+                        Text("Back")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.10), in: Capsule())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
+                    .buttonStyle(.plain)
                 }
                 Spacer()
-                if step < 2 {
-                    Button("Next") {
+                Button {
+                    if step < 2 {
                         step += 1
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.teal)
-                    .controlSize(.regular)
-                } else {
-                    Button("Start Using DockWatch") {
+                    } else {
                         finishOnboarding()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.teal)
-                    .controlSize(.regular)
+                } label: {
+                    Text(step < 2 ? "Next" : "Start Using DockWatch")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(Color.teal, in: Capsule())
+                        .foregroundStyle(.black)
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(18)
@@ -75,39 +84,81 @@ struct OnboardingOverlayView: View {
     }
 
     private var stepOneView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("1. See Everything Hiding in the Background")
+        VStack(alignment: .leading, spacing: 11) {
+            Text("1. See Everything Hiding on Your Mac")
                 .font(.system(size: 16, weight: .bold, design: .rounded))
 
-            Text("AI agents and dev tools often leave servers, databases, and listeners running quietly after you close a terminal. DockWatch lists your oldest tasks at the top so forgotten apps stand out right away.")
+            Text("AI agents and dev servers often stay alive silently after you close a terminal. DockWatch spots them automatically:")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            VStack(alignment: .leading, spacing: 8) {
-                legendRow(color: .green, title: "Active now", detail: "Another app is connected to it right now")
-                legendRow(color: .orange, title: "Orphaned / Forgotten", detail: "Parent closed — usually safe to stop")
-                legendRow(color: .blue, title: "Protected Database", detail: "Asks first before stopping Postgres / Redis")
+            if !vm.resources.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.path.ecg")
+                        .foregroundStyle(.teal)
+                    Text("Live scan: \(vm.resources.count) background items (\(Formatters.memory(vm.totalMemoryBytes))) • \(vm.attentionCount) look idle or left behind")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.teal.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
             }
-            .padding(12)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+
+            // Visual annotated row anatomy
+            VStack(alignment: .leading, spacing: 6) {
+                Text("HOW TO READ EVERY ROW")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Image(systemName: "square")
+                        .foregroundStyle(.secondary)
+                    Text("Node Worker")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("Left Behind")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.20), in: Capsule())
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Text("Nov 19 · 37d  18 MB")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Text("clients/cli (main) • Started by Claude Code")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 22)
+            }
+            .padding(10)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 7) {
+                legendRow(color: .green, title: "Active", detail: "Busy or recently started in an open terminal")
+                legendRow(color: .orange, title: "Left Behind", detail: "Original terminal exited or untouched 6+ days")
+                legendRow(color: .blue, title: "Protected DB", detail: "Asks first before stopping Postgres / Redis")
+            }
+            .padding(10)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
     private var stepTwoView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("2. Clean Up & Control Window Position")
+        VStack(alignment: .leading, spacing: 11) {
+            Text("2. Clean Up & Control Your Panel")
                 .font(.system(size: 16, weight: .bold, design: .rounded))
 
-            Text("Check boxes next to anything you want gone and click Stop Selected — or click Pick Orphans to grab leftover background tasks in one go.")
+            Text("Check boxes next to forgotten apps and click Stop Selected — or click Select Left Behind to pick leftover background tasks in one go.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            VStack(alignment: .leading, spacing: 8) {
-                tipRow(icon: "xmark.circle.fill", tint: .red, text: "Use the red (×) button to quit DockWatch, or yellow (−) to hide it cleanly to your Menu Bar.")
-                tipRow(icon: "pin.fill", tint: .orange, text: "Click the pin button or press ⌥⌘D anytime to float DockWatch above apps or pin it to your Desktop wallpaper.")
-                tipRow(icon: "person.badge.clock", tint: .teal, text: "Drag any edge or bottom-right corner to resize, and DockWatch remembers your layout.")
+            VStack(alignment: .leading, spacing: 9) {
+                tipRow(icon: "xmark.circle.fill", tint: .red, text: "Red (×) hides DockWatch to your Menu Bar while keeping your ownership history running. Quit anytime from ⋯.")
+                tipRow(icon: "pin.fill", tint: .orange, text: "Click Desktop / Floating in the top bar (or press ⌥⌘D) to pin onto your wallpaper or float over apps.")
+                tipRow(icon: "arrow.up.left.and.arrow.down.right", tint: .teal, text: "Drag the top title bar to move, or drag any edge/corner to resize cleanly.")
+                tipRow(icon: "shield.lefthalf.filled", tint: .blue, text: "Databases and heavy (>500 MB) agents ask before stopping — and let you skip DBs while cleaning everything else.")
             }
             .padding(12)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
@@ -115,17 +166,24 @@ struct OnboardingOverlayView: View {
     }
 
     private var stepThreeView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("3. Live Local AI Speed & Chats")
+        VStack(alignment: .leading, spacing: 11) {
+            Text("3. Watch Local AI Speed & Chats")
                 .font(.system(size: 16, weight: .bold, design: .rounded))
 
-            Text("Switch to the Local AI tab anytime to see how many models are awake, Think Wait (TTFT), Writing Speed (tok/s), your speed graph, and Ollama chats.")
+            Text("Open the Local AI tab anytime to see loaded models, Think Wait (TTFT), Writing Speed (tok/s), your speed graph, and Ollama chats — with zero API keys.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            VStack(alignment: .leading, spacing: 8) {
+                tipRow(icon: "brain.head.profile", tint: .purple, text: "1-click Sleep unloads awake Ollama models from GPU/RAM immediately.")
+                tipRow(icon: "chart.xyaxis.line", tint: .green, text: "Reads your local Ollama logs directly — never slows down inference or sits in front of your ports.")
+            }
+            .padding(12)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+
             Toggle("Start DockWatch automatically when I log in", isOn: $launchAtLogin)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.system(size: 12.5, weight: .semibold))
                 .onChange(of: launchAtLogin) { _, _ in
                     launchAtLogin = onToggleLaunchAtLogin()
                 }
@@ -138,9 +196,9 @@ struct OnboardingOverlayView: View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
             Text("— \(detail)")
-                .font(.system(size: 11.5))
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
     }

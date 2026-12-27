@@ -8,6 +8,7 @@ pub struct ProcessClassification {
     pub category: ResourceCategory,
     pub is_protected: bool,
     pub is_system_process: bool,
+    pub is_persistent_daemon: bool,
     pub is_relevant: bool,
 }
 
@@ -74,7 +75,6 @@ const KNOWN_APPS: &[(&str, &str)] = &[
 
 const WEB_UI_PORTS: &[u16] = &[
     3000, 3001, 3002, 4173, 4200, 4321, 5173, 5174, 5175, 7860, 8000, 8080, 8081, 8501, 8888, 9000,
-    54295,
 ];
 
 const DATABASE_SIGNATURES: &[(&str, &str)] = &[
@@ -135,6 +135,7 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             category: ResourceCategory::Worker,
             is_protected: true,
             is_system_process: true,
+            is_persistent_daemon: true,
             is_relevant: false,
         };
     }
@@ -146,6 +147,7 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             category: ResourceCategory::Worker,
             is_protected: true,
             is_system_process: true,
+            is_persistent_daemon: true,
             is_relevant: false,
         };
     }
@@ -158,38 +160,42 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                 && raw.listening_ports.contains(&54295)
             {
                 return ProcessClassification {
-                    friendly_name: "Ollama Desktop UI".to_string(),
-                    subtitle: "Local Ollama app interface".to_string(),
-                    category: ResourceCategory::WebUI,
+                    friendly_name: "Ollama Desktop App".to_string(),
+                    subtitle: "Ollama desktop interface".to_string(),
+                    category: ResourceCategory::Server,
                     is_protected: false,
                     is_system_process: false,
+                    is_persistent_daemon: true,
                     is_relevant: true,
                 };
             }
-            let detail = if raw.listening_ports.is_empty() {
-                "Local AI runner".to_string()
-            } else {
-                let ports = raw
-                    .listening_ports
-                    .iter()
-                    .map(|p| format!(":{p}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("Listening on {ports}")
-            };
-            let display_label = if (*needle == "llama-server" || *needle == "llama_server")
-                && combined.contains("ollama")
-            {
+
+            let is_runner = (*needle == "llama-server" || *needle == "llama_server")
+                && combined.contains("ollama");
+            let display_label = if is_runner {
                 "Ollama Model Runner"
             } else {
                 *label
             };
+            // Primary Ollama (11434) is an intentional persistent daemon; duplicate secondary Ollama ports (e.g. 11435) can be flagged if detached
+            let is_primary_ollama =
+                *needle == "ollama" && (raw.listening_ports.contains(&11434) || raw.listening_ports.is_empty());
+
+            let detail = if is_runner {
+                "Model runner managed by Ollama".to_string()
+            } else if is_primary_ollama {
+                "Local AI background daemon".to_string()
+            } else {
+                project_context(&raw.cwd, git_branch, "Local AI server")
+            };
+
             return ProcessClassification {
                 friendly_name: display_label.to_string(),
                 subtitle: detail,
                 category: ResourceCategory::Model,
                 is_protected: false,
                 is_system_process: false,
+                is_persistent_daemon: is_primary_ollama || is_runner,
                 is_relevant: true,
             };
         }
@@ -210,12 +216,13 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                 category: ResourceCategory::Database,
                 is_protected: true,
                 is_system_process: false,
+                is_persistent_daemon: true,
                 is_relevant: true,
             };
         }
     }
 
-    // 3. Web UIs
+    // 3. Web UIs (require a listening port so tiny portless CLI helpers stay in Workers)
     const WEB_FRAMEWORKS: &[(&str, &str)] = &[
         ("vite", "Vite Web UI"),
         ("next-server", "Next.js Web UI"),
@@ -231,28 +238,46 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
         ("storybook", "Storybook UI"),
         ("webpack-dev-server", "Webpack Dev UI"),
     ];
-    for (needle, label) in WEB_FRAMEWORKS {
-        if combined.contains(needle) {
-            return ProcessClassification {
-                friendly_name: (*label).to_string(),
-                subtitle: project_context(&raw.cwd, git_branch, "Browser UI server"),
-                category: ResourceCategory::WebUI,
-                is_protected: false,
-                is_system_process: false,
-                is_relevant: true,
-            };
+    if !raw.listening_ports.is_empty() {
+        for (needle, label) in WEB_FRAMEWORKS {
+            if combined.contains(needle) {
+                let folder = short_project_folder(&raw.cwd);
+                let name_with_ctx = if folder.is_empty() {
+                    (*label).to_string()
+                } else {
+                    format!("{label} ({})", last_segment(&folder))
+                };
+                return ProcessClassification {
+                    friendly_name: name_with_ctx,
+                    subtitle: project_context(&raw.cwd, git_branch, "Browser UI server"),
+                    category: ResourceCategory::WebUI,
+                    is_protected: false,
+                    is_system_process: false,
+                    is_persistent_daemon: false,
+                    is_relevant: true,
+                };
+            }
         }
     }
 
     // 4. AI agent & MCP processes
     if lower_name == "claude" || lower_path.ends_with("/claude") || lower_path.ends_with("claude.exe")
     {
+        let folder = short_project_folder(&raw.cwd);
+        let title = if !folder.is_empty() {
+            format!("Claude Agent ({})", last_segment(&folder))
+        } else if !raw.listening_ports.is_empty() {
+            "Claude Desktop Helper".to_string()
+        } else {
+            "Claude Agent Process".to_string()
+        };
         return ProcessClassification {
-            friendly_name: "Claude Agent Process".to_string(),
+            friendly_name: title,
             subtitle: project_context(&raw.cwd, git_branch, "Claude local listener"),
             category: ResourceCategory::Server,
             is_protected: false,
             is_system_process: false,
+            is_persistent_daemon: false,
             is_relevant: true,
         };
     }
@@ -260,17 +285,39 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
     if is_mcp_process(&lower_name, &lower_cmd)
         && (!raw.listening_ports.is_empty() || raw.rss_bytes >= 10 * 1024 * 1024)
     {
+        let script = extract_entry_hint(&raw.cmdline).or_else(|| {
+            let f = short_project_folder(&raw.cwd);
+            if f.is_empty() { None } else { Some(last_segment(&f)) }
+        });
+        let title = match script {
+            Some(hint) => format!("MCP Server ({hint})"),
+            None => "MCP Tool Server".to_string(),
+        };
         return ProcessClassification {
-            friendly_name: "MCP Tool Server".to_string(),
+            friendly_name: title,
             subtitle: project_context(&raw.cwd, git_branch, "MCP tool server"),
             category: ResourceCategory::Server,
             is_protected: false,
             is_system_process: false,
+            is_persistent_daemon: false,
             is_relevant: true,
         };
     }
 
-    // 5. Generic listening servers
+    // 5. Intentional tool daemons (e.g., Android ADB always detaches to PPID 1 by design)
+    if lower_name == "adb" {
+        return ProcessClassification {
+            friendly_name: "Android ADB Daemon".to_string(),
+            subtitle: project_context(&raw.cwd, git_branch, "Android device bridge"),
+            category: ResourceCategory::Server,
+            is_protected: false,
+            is_system_process: false,
+            is_persistent_daemon: true,
+            is_relevant: true,
+        };
+    }
+
+    // 6. Generic listening servers
     if !raw.listening_ports.is_empty() {
         const DESKTOP_NOISE: &[&str] = &[
             "antigravity",
@@ -294,6 +341,7 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
                 category: ResourceCategory::Worker,
                 is_protected: true,
                 is_system_process: true,
+                is_persistent_daemon: true,
                 is_relevant: false,
             };
         }
@@ -311,10 +359,20 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
         } else {
             ResourceCategory::Server
         };
-        let friendly = if is_ui {
+        let suffix = extract_entry_hint(&raw.cmdline).or_else(|| {
+            let f = short_project_folder(&raw.cwd);
+            if f.is_empty() { None } else { Some(last_segment(&f)) }
+        });
+        let base = if is_ui {
             format!("{runtime} Web UI")
         } else {
             format!("{runtime} Server")
+        };
+        let friendly = match suffix {
+            Some(hint) if !base.to_lowercase().contains(&hint.to_lowercase()) => {
+                format!("{base} ({hint})")
+            }
+            _ => base,
         };
 
         return ProcessClassification {
@@ -323,11 +381,12 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
             category,
             is_protected: false,
             is_system_process: false,
+            is_persistent_daemon: false,
             is_relevant: true,
         };
     }
 
-    // 6. Background / orphaned dev workers
+    // 7. Background / orphaned dev workers
     let is_dev_runtime = lower_name.starts_with("python")
         || lower_name == "node"
         || lower_name == "node.exe"
@@ -348,17 +407,29 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
         && (is_orphan || large_ram || combined.contains("headless") || combined.contains("mcp"))
     {
         let runtime = detect_runtime_label(&lower_name, &combined);
+        let hint = extract_entry_hint(&raw.cmdline).or_else(|| {
+            let f = short_project_folder(&raw.cwd);
+            if f.is_empty() { None } else { Some(last_segment(&f)) }
+        });
+        let friendly = match hint {
+            Some(h) => format!("{runtime} ({h})"),
+            None => format!("{runtime} Worker"),
+        };
+        let is_gui_bundle = lower_path.contains(".app/contents/macos/")
+            && !combined.contains("headless")
+            && !combined.contains("helper");
         let fallback = if is_orphan {
-            "Orphaned background task"
-        } else {
             "Background worker"
+        } else {
+            "Active worker"
         };
         return ProcessClassification {
-            friendly_name: format!("{runtime} Worker"),
+            friendly_name: friendly,
             subtitle: project_context(&raw.cwd, git_branch, fallback),
             category: ResourceCategory::Worker,
             is_protected: false,
             is_system_process: false,
+            is_persistent_daemon: is_gui_bundle,
             is_relevant: true,
         };
     }
@@ -369,6 +440,7 @@ pub fn classify(raw: &RawProcessSnapshot, git_branch: Option<&str>) -> ProcessCl
         category: ResourceCategory::Worker,
         is_protected: false,
         is_system_process: true,
+        is_persistent_daemon: false,
         is_relevant: false,
     }
 }
@@ -425,6 +497,45 @@ fn is_mcp_process(lower_name: &str, lower_cmd: &str) -> bool {
         || lower_cmd.contains("mcp-server")
         || lower_cmd.contains("mcp_server")
         || lower_cmd.contains(" --mcp")
+}
+
+fn extract_entry_hint(cmdline: &str) -> Option<String> {
+    let tokens: Vec<&str> = cmdline.split_whitespace().collect();
+    for (idx, tok) in tokens.iter().enumerate() {
+        if (*tok == "-m" || *tok == "--app") && idx + 1 < tokens.len() {
+            let next = tokens[idx + 1].trim_matches(|c| c == '"' || c == '\'');
+            if !next.is_empty() && !next.starts_with('-') {
+                return Some(next.chars().take(20).collect());
+            }
+        }
+        if idx > 0 && !tok.starts_with('-') {
+            let cleaned = tok.trim_matches(|c| c == '"' || c == '\'');
+            if cleaned.ends_with(".py")
+                || cleaned.ends_with(".ts")
+                || cleaned.ends_with(".js")
+                || cleaned.ends_with(".mjs")
+            {
+                let base = Path::new(cleaned)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(cleaned);
+                if base != "index.js" && base != "cli.js" {
+                    return Some(base.chars().take(20).collect());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn last_segment(folder: &str) -> String {
+    folder
+        .rsplit('/')
+        .next()
+        .unwrap_or(folder)
+        .chars()
+        .take(18)
+        .collect()
 }
 
 fn detect_runtime_label(lower_name: &str, combined: &str) -> String {

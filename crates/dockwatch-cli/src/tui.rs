@@ -21,39 +21,40 @@ enum TabPage {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FilterMode {
     All,
+    NeedsAttention,
     Models,
     Databases,
     WebUI,
     Servers,
-    Orphaned,
 }
 
 impl FilterMode {
     fn label(self) -> &'static str {
         match self {
             Self::All => "All",
+            Self::NeedsAttention => "Left Behind",
             Self::Models => "Models",
             Self::Databases => "Databases",
             Self::WebUI => "Web UI",
             Self::Servers => "Servers",
-            Self::Orphaned => "Orphaned",
         }
     }
 
     fn next(self) -> Self {
         match self {
-            Self::All => Self::Models,
+            Self::All => Self::NeedsAttention,
+            Self::NeedsAttention => Self::Models,
             Self::Models => Self::Databases,
             Self::Databases => Self::WebUI,
             Self::WebUI => Self::Servers,
-            Self::Servers => Self::Orphaned,
-            Self::Orphaned => Self::All,
+            Self::Servers => Self::All,
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortMode {
+    NeedsAttention,
     OldestFirst,
     NewestFirst,
     HeaviestRam,
@@ -62,6 +63,7 @@ enum SortMode {
 impl SortMode {
     fn label(self) -> &'static str {
         match self {
+            Self::NeedsAttention => "Left Behind First",
             Self::OldestFirst => "Oldest First",
             Self::NewestFirst => "Newest First",
             Self::HeaviestRam => "Most RAM",
@@ -70,9 +72,10 @@ impl SortMode {
 
     fn next(self) -> Self {
         match self {
+            Self::NeedsAttention => Self::OldestFirst,
             Self::OldestFirst => Self::NewestFirst,
             Self::NewestFirst => Self::HeaviestRam,
-            Self::HeaviestRam => Self::OldestFirst,
+            Self::HeaviestRam => Self::NeedsAttention,
         }
     }
 }
@@ -88,6 +91,7 @@ struct TuiState {
     local_ai: LocalAISnapshot,
     selected_ids: HashSet<String>,
     cursor: usize,
+    ai_scroll: usize,
     expanded_id: Option<String>,
     pending_confirm: Option<(Vec<TrackedResource>, bool)>,
     show_tour: bool,
@@ -104,7 +108,7 @@ impl TuiState {
         Self {
             tab: TabPage::Running,
             filter: FilterMode::All,
-            sort: SortMode::OldestFirst,
+            sort: SortMode::NeedsAttention,
             show_system: false,
             search_mode: false,
             search_query: String::new(),
@@ -112,6 +116,7 @@ impl TuiState {
             local_ai,
             selected_ids: HashSet::new(),
             cursor: 0,
+            ai_scroll: 0,
             expanded_id: None,
             pending_confirm: None,
             show_tour,
@@ -143,15 +148,12 @@ impl TuiState {
             .iter()
             .filter(|r| match self.filter {
                 FilterMode::All => true,
+                FilterMode::NeedsAttention => r.needs_attention(now),
                 FilterMode::Models => r.category == ResourceCategory::Model,
                 FilterMode::Databases => r.category == ResourceCategory::Database,
                 FilterMode::WebUI => r.category == ResourceCategory::WebUI,
                 FilterMode::Servers => {
                     r.category == ResourceCategory::Server || r.category == ResourceCategory::Worker
-                }
-                FilterMode::Orphaned => {
-                    r.is_orphaned
-                        || (r.category != ResourceCategory::Database && r.age_days(now) >= 6.0)
                 }
             })
             .filter(|r| {
@@ -165,7 +167,8 @@ impl TuiState {
                     .collect::<Vec<_>>()
                     .join(" ");
                 let hay = format!(
-                    "{} {} {} {} {} {}",
+                    "{} {} {} {} {} {} {}",
+                    r.pid,
                     r.friendly_name,
                     r.subtitle,
                     ports,
@@ -180,11 +183,14 @@ impl TuiState {
             .collect();
 
         match self.sort {
-            SortMode::OldestFirst => items.sort_by(|a, b| {
-                b.is_orphaned
-                    .cmp(&a.is_orphaned)
+            SortMode::NeedsAttention => items.sort_by(|a, b| {
+                b.needs_attention(now)
+                    .cmp(&a.needs_attention(now))
                     .then_with(|| a.start_date.total_cmp(&b.start_date))
             }),
+            SortMode::OldestFirst => {
+                items.sort_by(|a, b| a.start_date.total_cmp(&b.start_date))
+            }
             SortMode::NewestFirst => {
                 items.sort_by(|a, b| b.start_date.total_cmp(&a.start_date))
             }
@@ -193,17 +199,9 @@ impl TuiState {
         items
     }
 
-    fn orphan_count(&self) -> usize {
+    fn attention_count(&self) -> usize {
         let now = now_epoch();
-        self.resources
-            .iter()
-            .filter(|r| {
-                r.is_orphaned
-                    || (r.category != ResourceCategory::Database
-                        && r.age_days(now) >= 6.0
-                        && r.active_client_count == 0)
-            })
-            .count()
+        self.resources.iter().filter(|r| r.needs_attention(now)).count()
     }
 }
 
@@ -256,6 +254,21 @@ fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> 
                 state.selected_ids.clear();
                 state.refresh(engine);
             }
+            KeyCode::Char('s') | KeyCode::Char('S') => {
+                let safe_only: Vec<TrackedResource> =
+                    targets.into_iter().filter(|t| !t.is_protected).collect();
+                state.pending_confirm = None;
+                if safe_only.is_empty() {
+                    state.status_msg = Some("No non-database items to stop".to_string());
+                } else {
+                    let results = terminator::stop_batch(&safe_only, force);
+                    let ok = results.iter().filter(|r| r.succeeded).count();
+                    state.status_msg =
+                        Some(format!("Stopped {ok} safe item(s), kept databases"));
+                    state.selected_ids.clear();
+                    state.refresh(engine);
+                }
+            }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
                 state.pending_confirm = None;
                 state.status_msg = Some("Cancelled stop".to_string());
@@ -285,7 +298,19 @@ fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> 
     }
 
     match code {
-        KeyCode::Char('q') | KeyCode::Esc => return true,
+        KeyCode::Char('q') => return true,
+        KeyCode::Esc => {
+            if state.expanded_id.is_some() {
+                state.expanded_id = None;
+            } else if !state.search_query.is_empty() {
+                state.search_query.clear();
+            } else if state.filter != FilterMode::All {
+                state.filter = FilterMode::All;
+                state.cursor = 0;
+            } else if !state.selected_ids.is_empty() {
+                state.selected_ids.clear();
+            }
+        }
         KeyCode::Char('?') => {
             state.show_tour = true;
         }
@@ -322,15 +347,30 @@ fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> 
             state.refresh(engine);
         }
         KeyCode::Down | KeyCode::Char('j') => {
-            let max = state.filtered().len();
-            if max > 0 && state.cursor + 1 < max {
-                state.cursor += 1;
+            if state.tab == TabPage::LocalAI {
+                let max = if state.show_chats {
+                    state.local_ai.local_chats.len()
+                } else {
+                    state.local_ai.recent_runs.len()
+                };
+                if max > 0 && state.ai_scroll + 1 < max {
+                    state.ai_scroll += 1;
+                }
+            } else {
+                let max = state.filtered().len();
+                if max > 0 && state.cursor + 1 < max {
+                    state.cursor += 1;
+                }
             }
         }
         KeyCode::Up | KeyCode::Char('k') => {
-            state.cursor = state.cursor.saturating_sub(1);
+            if state.tab == TabPage::LocalAI {
+                state.ai_scroll = state.ai_scroll.saturating_sub(1);
+            } else {
+                state.cursor = state.cursor.saturating_sub(1);
+            }
         }
-        KeyCode::Char(' ') => {
+        KeyCode::Char(' ') if state.tab == TabPage::Running => {
             let items = state.filtered();
             if let Some(item) = items.get(state.cursor) {
                 if !state.selected_ids.remove(&item.id) {
@@ -338,7 +378,7 @@ fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> 
                 }
             }
         }
-        KeyCode::Enter => {
+        KeyCode::Enter if state.tab == TabPage::Running => {
             let items = state.filtered();
             if let Some(item) = items.get(state.cursor) {
                 if state.expanded_id.as_deref() == Some(&item.id) {
@@ -348,18 +388,18 @@ fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> 
                 }
             }
         }
-        KeyCode::Char('o') => {
+        KeyCode::Char('o') if state.tab == TabPage::Running => {
             let now = now_epoch();
-            state.filter = FilterMode::Orphaned;
+            state.filter = FilterMode::NeedsAttention;
             state.selected_ids = state
                 .resources
                 .iter()
-                .filter(|r| r.is_orphaned || (r.category != ResourceCategory::Database && r.age_days(now) >= 6.0))
+                .filter(|r| r.needs_attention(now))
                 .map(|r| r.id.clone())
                 .collect();
             state.cursor = 0;
         }
-        KeyCode::Char('x') | KeyCode::Char('X') => {
+        KeyCode::Char('x') | KeyCode::Char('X') if state.tab == TabPage::Running => {
             let force = code == KeyCode::Char('X');
             let items = state.filtered();
             let targets: Vec<TrackedResource> = if state.selected_ids.is_empty() {
@@ -390,6 +430,7 @@ fn handle_key(state: &mut TuiState, code: KeyCode, engine: &DockWatchEngine) -> 
         }
         KeyCode::Char('c') => {
             state.show_chats = !state.show_chats;
+            state.ai_scroll = 0;
         }
         KeyCode::Char('u') if state.tab == TabPage::LocalAI => {
             if let Some(model) = state.local_ai.loaded_models.first() {
@@ -421,14 +462,14 @@ fn draw_ui(frame: &mut ratatui::Frame, state: &TuiState) {
     let total_ram: u64 = state.resources.iter().map(|r| r.rss_bytes).sum();
     let tab_idx = if state.tab == TabPage::Running { 0 } else { 1 };
     let title = format!(
-        " DockWatch  |  {} Running ({})  |  {} Orphaned  |  {} AI Awake ",
+        " DockWatch  |  {} Running ({})  |  {} Left Behind  |  {} AI Awake ",
         state.resources.len(),
         fmt_mem(total_ram),
-        state.orphan_count(),
+        state.attention_count(),
         state.local_ai.loaded_models.len()
     );
 
-    let tabs = Tabs::new(vec!["[1] What's Running", "[2] Local AI"])
+    let tabs = Tabs::new(vec!["[1] Running", "[2] Local AI"])
         .block(Block::default().borders(Borders::ALL).title(title))
         .select(tab_idx)
         .highlight_style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
@@ -440,14 +481,16 @@ fn draw_ui(frame: &mut ratatui::Frame, state: &TuiState) {
     }
 
     let help_line = if let Some(ref msg) = state.status_msg {
-        format!(" {msg}  •  [Tab] Switch  [Space] Select  [x] Stop  [o] Pick Orphans  [f] Filter  [s] Sort  [/] Search  [q] Quit")
+        format!(" {msg}  •  [Tab] Switch  [?] Guide  [q] Quit")
     } else if state.tab == TabPage::Running {
-        " [Tab] Local AI  [Space] Select  [x/X] Stop/Force  [o] Pick Orphans  [f] Filter  [s] Sort  [/] Search  [Enter] Details  [q] Quit".to_string()
+        " [Space] Pick  [o] Left Behind  [x] Stop  [f] Filter  [s] Sort  [/] Search  [y] System  [?] Guide  [q] Quit".to_string()
     } else {
-        " [Tab] Running  [g] Toggle Speed/TTFT Graph  [c] Toggle Runs/Chats  [u] Unload First Model  [r] Refresh  [q] Quit".to_string()
+        " [Tab] Running  [j/k] Scroll  [g] Speed/TTFT  [c] Runs/Chats  [u] Unload  [r] Refresh  [?] Guide  [q] Quit".to_string()
     };
     frame.render_widget(
-        Paragraph::new(help_line).style(Style::default().fg(Color::DarkGray)),
+        Paragraph::new(help_line)
+            .wrap(Wrap { trim: true })
+            .style(Style::default().fg(Color::DarkGray)),
         chunks[2],
     );
 
@@ -471,11 +514,17 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
     let search_display = if state.search_mode {
         format!("Search: {}_", state.search_query)
     } else if state.search_query.is_empty() {
-        "Search: (press /)".to_string()
+        "Search: (/)".to_string()
     } else {
         format!("Search: {}", state.search_query)
     };
 
+    let selected_ram: u64 = state
+        .resources
+        .iter()
+        .filter(|r| state.selected_ids.contains(&r.id))
+        .map(|r| r.rss_bytes)
+        .sum();
     let bar = Paragraph::new(Line::from(vec![
         Span::styled(
             format!(" Filter: {} ", state.filter.label()),
@@ -488,7 +537,11 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
         ),
         Span::raw(" | "),
         Span::raw(search_display),
-        Span::raw(format!(" | Selected: {} ", state.selected_ids.len())),
+        Span::raw(format!(
+            " | Selected: {} ({}) ",
+            state.selected_ids.len(),
+            fmt_mem(selected_ram)
+        )),
     ]));
     frame.render_widget(bar, sections[0]);
 
@@ -502,21 +555,46 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
             } else {
                 "[ ]"
             };
+            let cat_short = match r.category {
+                ResourceCategory::Model => "AI Model",
+                ResourceCategory::Database => "Database",
+                ResourceCategory::WebUI => "Web UI  ",
+                ResourceCategory::Server => "Server  ",
+                ResourceCategory::Worker => "Worker  ",
+            };
             let port_str = r
                 .primary_port
                 .map(|p| format!(":{p}"))
                 .unwrap_or_else(|| "—".to_string());
             let age = fmt_age(r.start_date, now);
             let date_str = fmt_short_date(r.start_date);
-            let who = match (&r.spawned_by, &r.last_client_app, r.is_orphaned) {
-                (Some(s), Some(c), _) => format!("Started by {s} • Last: {c}"),
-                (Some(s), None, true) => format!("Orphaned • Started by {s}"),
-                (Some(s), None, false) => format!("Started by {s}"),
-                (None, Some(c), _) => format!("Last app: {c}"),
-                (None, None, true) => "Orphaned (parent closed)".to_string(),
-                _ => r.subtitle.clone(),
+            let pid_lbl = if r.pid > 0 {
+                format!("PID {}", r.pid)
+            } else {
+                "Docker".to_string()
             };
-            let badge_color = if r.is_orphaned {
+
+            let mut ctx_bits = Vec::new();
+            if r.is_orphaned {
+                ctx_bits.push("Left Behind".to_string());
+            } else if r.needs_attention(now) {
+                ctx_bits.push("Idle 6d+".to_string());
+            }
+            if let Some(ref s) = r.spawned_by {
+                if let Some(ref c) = r.last_client_app {
+                    ctx_bits.push(format!("{s} → {c}"));
+                } else {
+                    ctx_bits.push(format!("From {s}"));
+                }
+            } else if let Some(ref c) = r.last_client_app {
+                ctx_bits.push(format!("Last: {c}"));
+            }
+            if !r.subtitle.is_empty() {
+                ctx_bits.push(r.subtitle.clone());
+            }
+            let who = format!("{pid_lbl} • {}", ctx_bits.join(" • "));
+
+            let badge_color = if r.needs_attention(now) {
                 Color::LightRed
             } else if r.is_protected {
                 Color::LightBlue
@@ -528,12 +606,9 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
 
             let line1 = Line::from(vec![
                 Span::raw(format!("{checked} ")),
+                Span::styled(format!("{cat_short:<8} "), Style::default().fg(badge_color)),
                 Span::styled(
-                    format!("{:<10} ", r.category.simple_label()),
-                    Style::default().fg(badge_color),
-                ),
-                Span::styled(
-                    format!("{:<24} ", truncate(&r.friendly_name, 24)),
+                    format!("{:<26} ", truncate(&r.friendly_name, 26)),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(format!("{:<7} ", port_str), Style::default().fg(Color::Cyan)),
@@ -553,7 +628,11 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
     }
 
     let list = List::new(list_items)
-        .block(Block::default().borders(Borders::ALL).title("Background Services, DBs & Orphans"))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title("Background Services, Databases & Leftover Tasks"),
+        )
         .highlight_style(Style::default().bg(Color::DarkGray));
     frame.render_stateful_widget(list, sections[1], &mut lstate);
 
@@ -562,8 +641,12 @@ fn draw_running_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
     {
         let details = Paragraph::new(vec![
             Line::from(format!(
-                "PID {} (PPID {}) • Ports: {:?} • Folder: {}",
-                item.pid, item.ppid, item.ports, item.working_directory
+                "PID {} (PPID {}) • Ports: {:?} • Branch: {} • Folder: {}",
+                item.pid,
+                item.ppid,
+                item.ports,
+                item.git_branch.as_deref().unwrap_or("—"),
+                item.working_directory
             )),
             Line::from(format!("Command: {}", truncate(&item.command_line, 110))),
         ])
@@ -585,9 +668,9 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
     let top_cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
-            Constraint::Percentage(33),
-            Constraint::Percentage(33),
             Constraint::Percentage(34),
+            Constraint::Percentage(33),
+            Constraint::Percentage(33),
         ])
         .split(chunks[0]);
 
@@ -598,37 +681,65 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
         .or_else(|| latest.map(|r| r.decode_tokens_per_sec));
     let ttft = latest.map(|r| r.ttft_seconds());
 
-    let loaded_vram: u64 = state
-        .local_ai
-        .loaded_models
+    let loaded_line = if let Some(first) = state.local_ai.loaded_models.first() {
+        let extra = if state.local_ai.loaded_models.len() > 1 {
+            format!(" +{} more", state.local_ai.loaded_models.len() - 1)
+        } else {
+            String::new()
+        };
+        format!(
+            "{} ({}){} [u: Unload]",
+            truncate(&first.name, 14),
+            fmt_mem(first.vram_bytes),
+            extra
+        )
+    } else if state
+        .resources
         .iter()
-        .map(|m| m.vram_bytes)
-        .sum();
+        .any(|r| r.category == ResourceCategory::Model)
+    {
+        "Server awake (0 loaded)".to_string()
+    } else {
+        "All models asleep".to_string()
+    };
+
     let models_card = Paragraph::new(vec![
         Line::from(Span::styled(
             format!("{} Awake", state.local_ai.loaded_models.len()),
             Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD),
         )),
-        Line::from(if loaded_vram > 0 {
-            format!("{} RAM/VRAM", fmt_mem(loaded_vram))
-        } else {
-            "All models asleep".to_string()
-        }),
+        Line::from(loaded_line),
     ])
     .block(Block::default().borders(Borders::ALL).title("Models Running"));
     frame.render_widget(models_card, top_cols[0]);
 
+    let ttft_title = if state.local_ai.loaded_models.is_empty() {
+        "Last Think Wait (TTFT)"
+    } else {
+        "Think Wait (TTFT)"
+    };
     let ttft_card = Paragraph::new(vec![
         Line::from(Span::styled(
             ttft.map(|s| format!("{s:.2}s"))
                 .unwrap_or_else(|| "—".to_string()),
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
         )),
-        Line::from(latest.map(|r| r.wait_label()).unwrap_or("No runs yet")),
+        Line::from(
+            latest
+                .map(|r| format!("{} • {}", r.wait_label(), truncate(&r.model_name, 16)))
+                .unwrap_or_else(|| "No runs yet".to_string()),
+        ),
     ])
-    .block(Block::default().borders(Borders::ALL).title("Think Wait (TTFT)"));
+    .block(Block::default().borders(Borders::ALL).title(ttft_title));
     frame.render_widget(ttft_card, top_cols[1]);
 
+    let speed_title = if state.local_ai.active_streaming_tok_per_sec.is_some() {
+        "Live Writing Speed"
+    } else if state.local_ai.loaded_models.is_empty() {
+        "Last Writing Speed"
+    } else {
+        "Writing Speed"
+    };
     let speed_card = Paragraph::new(vec![
         Line::from(Span::styled(
             live_tok
@@ -637,12 +748,14 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
             Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
         )),
         Line::from(if state.local_ai.active_streaming_tok_per_sec.is_some() {
-            "Live now"
+            "Generating right now".to_string()
         } else {
-            latest.map(|r| r.speed_label()).unwrap_or("Idle")
+            latest
+                .map(|r| format!("{} • {}", r.speed_label(), fmt_time(r.timestamp)))
+                .unwrap_or_else(|| "Idle".to_string())
         }),
     ])
-    .block(Block::default().borders(Borders::ALL).title("Writing Speed"));
+    .block(Block::default().borders(Borders::ALL).title(speed_title));
     frame.render_widget(speed_card, top_cols[2]);
 
     let spark_data: Vec<u64> = state
@@ -659,10 +772,16 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
             }
         })
         .collect();
+    let max_val = spark_data.iter().copied().max().unwrap_or(0);
+    let min_val = spark_data.iter().copied().min().unwrap_or(0);
     let chart_title = if state.chart_ttft {
-        "Think Wait History (ms) [g to switch]"
+        format!("Think Wait (ms) [min {min_val} .. max {max_val}] [g]")
     } else {
-        "Writing Speed History (0.1 tok/s) [g to switch]"
+        format!(
+            "Writing Speed (tok/s) [min {:.1} .. max {:.1}] [g]",
+            min_val as f64 / 10.0,
+            max_val as f64 / 10.0
+        )
     };
     let sparkline = Sparkline::default()
         .block(Block::default().borders(Borders::ALL).title(chart_title))
@@ -679,28 +798,29 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
             .local_ai
             .local_chats
             .iter()
+            .skip(state.ai_scroll)
             .take(15)
             .map(|c| {
                 ListItem::new(Line::from(format!(
                     "{} ({}) — {} msgs • {}",
-                    truncate(&c.title, 32),
+                    truncate(&c.title, 28),
                     c.model_name,
                     c.message_count,
                     truncate(&c.last_preview, 40)
                 )))
             })
             .collect();
-        let list = List::new(items).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("Local Ollama Chats [c for Runs]"),
-        );
+        let list = List::new(items).block(Block::default().borders(Borders::ALL).title(format!(
+            "Local Ollama Chats ({}) [c for Runs]",
+            state.local_ai.local_chats.len()
+        )));
         frame.render_widget(list, chunks[2]);
     } else {
         let items: Vec<ListItem> = state
             .local_ai
             .recent_runs
             .iter()
+            .skip(state.ai_scroll)
             .take(15)
             .map(|r| {
                 let cache_note = r
@@ -709,9 +829,10 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
                     .map(|c| format!(" • {}% cached", (c * 100.0) as i32))
                     .unwrap_or_default();
                 ListItem::new(Line::from(format!(
-                    "{}  {}  {} in->{} out  {:.2}s wait  {:.1} tok/s{cache_note}",
+                    "{}  {}  {}  {}→{} tok  {:.2}s wait  {:.1} tok/s{cache_note}",
                     fmt_time(r.timestamp),
-                    truncate(&r.endpoint, 14),
+                    truncate(&r.model_name, 14),
+                    truncate(&r.endpoint, 13),
                     r.prompt_tokens,
                     r.generated_tokens,
                     r.ttft_seconds(),
@@ -719,17 +840,16 @@ fn draw_local_ai_tab(frame: &mut ratatui::Frame, area: Rect, state: &TuiState) {
                 )))
             })
             .collect();
-        let list = List::new(items).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title("Recent AI Runs (server.log) [c for Chats]"),
-        );
+        let list = List::new(items).block(Block::default().borders(Borders::ALL).title(format!(
+            "Recent AI Runs ({}) [c for Chats]",
+            state.local_ai.recent_runs.len()
+        )));
         frame.render_widget(list, chunks[2]);
     }
 }
 
 fn draw_tour_modal(frame: &mut ratatui::Frame) {
-    let area = centered_rect(72, 58, frame.area());
+    let area = centered_rect(82, 72, frame.area());
     frame.render_widget(Clear, area);
     let lines = vec![
         Line::from(Span::styled(
@@ -737,18 +857,13 @@ fn draw_tour_modal(frame: &mut ratatui::Frame) {
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from("1. Oldest & orphaned background apps appear right at the top."),
-        Line::from("   • Red = Orphaned   • Blue = Database   • Green = Active now"),
-        Line::from(""),
-        Line::from("2. Clean up multiple items without hunting for PIDs:"),
-        Line::from("   • [Space] Check boxes    • [o] Pick all orphans    • [x] Stop selected"),
-        Line::from("   • [f] Filter by Model / DB / Web UI / Server    • [/] Search"),
-        Line::from(""),
-        Line::from("3. Local AI Tab ([2] or [Tab]):"),
-        Line::from("   • Live Models Awake, Think Wait (TTFT), Speed (tok/s), Graph & Chats"),
+        Line::from("1. Leftover & oldest tasks appear at the top with exact PIDs and folders."),
+        Line::from("   • Red = Orphaned/Idle   • Blue = Protected DB   • Green = Active now"),
+        Line::from("2. Clean up safely: [Space] Check  • [o] Left Behind  • [x] Stop  • [Esc] Clear"),
+        Line::from("3. Local AI ([2] / [Tab]): Models Awake, Think Wait (TTFT), tok/s & Chats."),
         Line::from(""),
         Line::from(Span::styled(
-            "Press [Enter] or [Esc] to start (press [?] anytime to reopen)",
+            "Press [Enter] or [Esc] to start ([?] reopens anytime)",
             Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
         )),
     ];
@@ -782,25 +897,31 @@ fn mark_onboarded() {
 }
 
 fn draw_confirm_modal(frame: &mut ratatui::Frame, targets: &[TrackedResource]) {
-    let area = centered_rect(64, 30, frame.area());
+    let area = centered_rect(68, 38, frame.area());
     frame.render_widget(Clear, area);
-    let names = targets
+    let protected: Vec<&str> = targets
         .iter()
         .filter(|t| t.is_protected)
         .map(|t| t.friendly_name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let text = format!(
-        "Protected database selected:\n{names}\n\nStopping a database may interrupt active writes.\n\nPress [y] to Stop Anyway or [n] to Cancel."
+        .collect();
+    let safe_count = targets.len().saturating_sub(protected.len());
+    let text = if safe_count > 0 {
+        format!(
+            "Selection includes protected database(s): {}\nplus {safe_count} regular item(s).\n\n[s] Stop {safe_count} Safe Item(s) & Keep DBs\n[y] Stop ALL (including DBs)\n[n / Esc] Cancel",
+            protected.join(", ")
+        )
+    } else {
+        format!(
+            "Protected database selected:\n{}\n\nStopping a database may interrupt active writes.\n\nPress [y] to Stop Anyway or [n] to Cancel.",
+            protected.join(", ")
+        )
+    };
+    let modal = Paragraph::new(text).wrap(Wrap { trim: true }).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Confirm Database Stop ")
+            .style(Style::default().fg(Color::Yellow)),
     );
-    let modal = Paragraph::new(text)
-        .wrap(Wrap { trim: true })
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" Confirm Database Stop ")
-                .style(Style::default().fg(Color::Yellow)),
-        );
     frame.render_widget(modal, area);
 }
 

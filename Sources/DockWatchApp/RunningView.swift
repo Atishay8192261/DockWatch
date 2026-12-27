@@ -28,15 +28,22 @@ struct RunningView: View {
                                     }
                                 },
                                 onOpenURL: { url in vm.openInBrowser(url) },
+                                onRevealFolder: { path in vm.revealInFinder(path) },
+                                onCopyCommand: { cmd in vm.copyToClipboard(cmd, label: "command") },
                                 onStop: { force in vm.requestStop(item, force: force) }
                             )
                         }
                     }
-                    .padding(12)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
                 }
             }
 
-            if !vm.selectedIDs.isEmpty {
+            if let pending = vm.pendingProtectedStop {
+                Divider().opacity(0.25)
+                protectedConfirmBanner(pending)
+            } else if !vm.selectedIDs.isEmpty {
                 Divider().opacity(0.2)
                 batchActionBar
             }
@@ -49,30 +56,38 @@ struct RunningView: View {
                 HStack(spacing: 6) {
                     ForEach(FilterScope.allCases) { scope in
                         let isSelected = vm.filterScope == scope
+                        let cnt = vm.count(for: scope)
                         Button {
                             vm.filterScope = scope
                         } label: {
-                            Text(scope.rawValue)
-                                .font(.system(size: 11, weight: isSelected ? .bold : .medium))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(
-                                    isSelected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(isSelected ? .primary : .secondary)
+                            HStack(spacing: 4) {
+                                Text(scope.rawValue)
+                                    .font(.system(size: 11, weight: isSelected ? .bold : .medium))
+                                if cnt > 0 {
+                                    Text("\(cnt)")
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(scope == .needsAttention && !isSelected ? .orange : .secondary)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                isSelected ? Color.teal.opacity(0.24) : Color.primary.opacity(0.065),
+                                in: Capsule()
+                            )
+                            .foregroundStyle(isSelected ? .primary : .secondary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    TextField("Search name, port, Claude, folder...", text: $vm.searchText)
+                    TextField("Search name, :port, folder...", text: $vm.searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11))
                     if !vm.searchText.isEmpty {
@@ -88,31 +103,54 @@ struct RunningView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 8))
 
-                Picker("", selection: $vm.sortMode) {
+                Menu {
                     ForEach(SortMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+                        Button {
+                            vm.sortMode = mode
+                        } label: {
+                            if vm.sortMode == mode {
+                                Label(mode.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(mode.rawValue)
+                            }
+                        }
                     }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(vm.sortMode.rawValue)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.075), in: RoundedRectangle(cornerRadius: 8))
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(width: 112)
-                .controlSize(.small)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
 
-                if vm.orphanedCount > 0 {
+                if vm.attentionCount > 0 {
                     Button {
-                        vm.selectAllOrphaned()
+                        vm.selectAllAttention()
                     } label: {
-                        Text("Pick Orphans")
-                            .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
+                        Text("Select Left Behind")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
                             .background(Color.orange.opacity(0.18), in: Capsule())
                             .foregroundStyle(.orange)
                     }
                     .buttonStyle(.plain)
-                    .help("Select all orphaned or 6d+ idle background tasks")
+                    .fixedSize()
+                    .help("Select all left-behind or 6d+ idle background tasks")
                 }
             }
         }
@@ -142,22 +180,99 @@ struct RunningView: View {
             Text("\(vm.selectedIDs.count) selected • \(Formatters.memory(vm.selectedMemoryBytes))")
                 .font(.system(size: 12, weight: .semibold))
             Spacer()
-            Button("Clear") {
+            Button {
                 vm.clearSelection()
+            } label: {
+                Text("Clear")
+                    .font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.10), in: Capsule())
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(.plain)
 
-            Button("Stop \(vm.selectedIDs.count) Selected") {
+            Button {
                 vm.requestStopSelected()
+            } label: {
+                Text("Stop \(vm.selectedIDs.count) Selected")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Color.red, in: Capsule())
+                    .foregroundStyle(.white)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .controlSize(.small)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(Color.red.opacity(0.08))
+        .background(Color.red.opacity(0.09))
+    }
+
+    private func protectedConfirmBanner(_ items: [TrackedResource]) -> some View {
+        let protectedItems = items.filter(\.isProtected)
+        let safeItems = items.filter { !$0.isProtected }
+        let names = (protectedItems.isEmpty ? items : protectedItems).map(\.friendlyName).joined(separator: ", ")
+
+        let warningText: String
+        if !protectedItems.isEmpty && !safeItems.isEmpty {
+            warningText = "Selection includes protected database (\(names)) plus \(safeItems.count) regular item(s)."
+        } else if !protectedItems.isEmpty {
+            warningText = "Protected database (\(names)). Stopping a database may interrupt active data writes."
+        } else {
+            warningText = "Heavy active task (\(names)). Make sure no unsaved work is running before stopping."
+        }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .foregroundStyle(.blue)
+                Text(warningText)
+                    .font(.system(size: 11, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button {
+                    vm.cancelProtectedStop()
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.primary.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                if !protectedItems.isEmpty && !safeItems.isEmpty {
+                    Button {
+                        vm.confirmStopSafeOnly()
+                    } label: {
+                        Text("Stop \(safeItems.count) Safe (Keep DB)")
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.orange, in: Capsule())
+                            .foregroundStyle(.black)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    vm.confirmStopAll()
+                } label: {
+                    Text(!protectedItems.isEmpty && !safeItems.isEmpty ? "Stop All" : "Stop Anyway")
+                        .font(.system(size: 11, weight: .bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.red, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(Color.blue.opacity(0.14))
     }
 }
 
@@ -168,15 +283,22 @@ private struct ResourceRow: View {
     let onToggleSelect: () -> Void
     let onToggleExpand: () -> Void
     let onOpenURL: (URL) -> Void
+    let onRevealFolder: (String) -> Void
+    let onCopyCommand: (String) -> Void
     let onStop: (Bool) -> Void
 
+    @State private var isHoveringStop = false
+
     var body: some View {
+        let attention = item.needsAttention()
+        let isHeavy = item.rssBytes >= 500 * 1024 * 1024
+
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Button(action: onToggleSelect) {
                     Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                         .font(.system(size: 14))
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(isSelected ? Color.teal : Color.secondary)
                 }
                 .buttonStyle(.plain)
 
@@ -189,25 +311,32 @@ private struct ResourceRow: View {
                         .foregroundStyle(item.category.tint)
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(item.friendlyName)
                             .font(.system(size: 12.5, weight: .semibold))
                             .lineLimit(1)
+                            .truncationMode(.tail)
 
+                        if attention {
+                            statusPill("Left Behind", tint: .orange)
+                        } else if item.isProtected {
+                            statusPill("Protected DB", tint: .blue)
+                        } else if item.activeClientCount > 0 {
+                            statusPill("Active", tint: .green)
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+
+                    // Line 2: port + Open + folder/branch + spawner/last-app (never wiped out!)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if let port = item.primaryPort {
                             Text(":\(String(port))\(item.ports.count > 1 ? " +\(item.ports.count - 1)" : "")")
                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Color.primary.opacity(0.08), in: Capsule())
-                        }
-
-                        if item.isProtected {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(.blue)
-                                .help("Protected database/service — asks confirmation before stopping")
                         }
 
                         if let url = item.primaryURL {
@@ -223,30 +352,31 @@ private struct ResourceRow: View {
                             }
                             .buttonStyle(.plain)
                         }
+
+                        Text(contextLine)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-
-                    // Human ownership + date subtitle
-                    Text(secondLineText)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
-
-                Spacer(minLength: 4)
 
                 VStack(alignment: .trailing, spacing: 2) {
                     HStack(spacing: 4) {
                         Circle()
                             .fill(item.tone.color)
                             .frame(width: 6, height: 6)
-                        Text("\(Formatters.shortDate(item.startDate)) • \(Formatters.ageBadge(item.startDate))")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(item.isOrphaned || item.ageDays() >= 6 ? .orange : .primary)
+                        Text("\(Formatters.shortDate(item.startDate)) · \(Formatters.ageBadge(item.startDate))")
+                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(attention ? .orange : .primary)
+                            .lineLimit(1)
                     }
-                    Text(Formatters.memory(item.rssBytes))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    Text(Formatters.memory(item.rssBytes, isDocker: item.isDockerContainer))
+                        .font(.system(size: 10.5, weight: isHeavy ? .bold : .regular, design: .monospaced))
+                        .foregroundStyle(isHeavy ? .orange : .secondary)
+                        .lineLimit(1)
                 }
+                .fixedSize(horizontal: true, vertical: false)
 
                 Button {
                     onStop(false)
@@ -255,19 +385,22 @@ private struct ResourceRow: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color.red.opacity(0.14), in: Capsule())
-                        .foregroundStyle(.red)
+                        .background(
+                            (isHoveringStop ? Color.red.opacity(0.24) : Color.primary.opacity(0.08)),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(isHoveringStop ? .red : .secondary)
                 }
                 .buttonStyle(.plain)
+                .onHover { isHoveringStop = $0 }
 
-                Button(action: onToggleExpand) {
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                }
-                .buttonStyle(.plain)
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onToggleExpand)
 
             if isExpanded {
                 expandedDetails
@@ -277,40 +410,51 @@ private struct ResourceRow: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.045))
+                .fill(isSelected ? Color.teal.opacity(0.11) : Color.primary.opacity(0.045))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(item.isOrphaned ? Color.orange.opacity(0.32) : Color.white.opacity(0.08), lineWidth: 1)
+                .strokeBorder(attention ? Color.orange.opacity(0.32) : Color.white.opacity(0.08), lineWidth: 1)
         )
     }
 
-    private var secondLineText: String {
+    private func statusPill(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .bold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(tint.opacity(0.18), in: Capsule())
+            .foregroundStyle(tint)
+    }
+
+    private var contextLine: String {
         var parts: [String] = []
-        if item.isOrphaned {
-            parts.append("Orphaned (parent closed)")
+        if !item.subtitle.isEmpty && !item.subtitle.hasPrefix("Listening on :") {
+            parts.append(item.subtitle)
         }
         if let spawner = item.spawnedBy {
-            parts.append("Started by \(spawner)")
+            parts.append("From \(spawner)")
         }
         if let client = item.lastClientApp {
-            let activeAgo = item.activeClientCount > 0 ? "using now" : Formatters.ageBadge(item.lastActiveAt) + " ago"
-            parts.append("Last app: \(client) (\(activeAgo))")
+            let activeAgo = item.activeClientCount > 0 ? "using now" : "\(Formatters.ageBadge(item.lastActiveAt)) ago"
+            parts.append("Last: \(client) (\(activeAgo))")
         }
-        if !item.subtitle.isEmpty && parts.count < 2 {
-            parts.append(item.subtitle)
+        if parts.isEmpty {
+            return item.category.simpleLabel
         }
         return parts.joined(separator: " • ")
     }
 
     private var expandedDetails: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             Divider().opacity(0.2)
             HStack {
                 Text("Started: \(Formatters.exactDate(item.startDate))")
                 Spacer()
                 if item.pid > 0 {
-                    Text("PID \(item.pid) • PPID \(item.ppid)")
+                    Text("Process #\(String(item.pid))")
                         .font(.system(size: 10, design: .monospaced))
                 }
             }
@@ -323,7 +467,8 @@ private struct ResourceRow: View {
                     .foregroundStyle(.secondary)
             }
             if !item.workingDirectory.isEmpty {
-                Text("Folder: \(item.workingDirectory)")
+                let branchSuffix = item.gitBranch.map { " (\($0))" } ?? ""
+                Text("Folder: \(item.workingDirectory)\(branchSuffix)")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -334,9 +479,24 @@ private struct ResourceRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
 
-            HStack {
+            HStack(spacing: 10) {
+                if !item.workingDirectory.isEmpty {
+                    Button("Reveal Folder") {
+                        onRevealFolder(item.workingDirectory)
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.teal)
+                }
+                Button("Copy Command") {
+                    onCopyCommand(item.commandLine)
+                }
+                .font(.system(size: 10, weight: .medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+
                 Spacer()
-                Button("Force Kill (SIGKILL)") {
+                Button("Force Stop (Immediate)") {
                     onStop(true)
                 }
                 .font(.system(size: 10, weight: .semibold))

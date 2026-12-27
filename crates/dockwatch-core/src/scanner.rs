@@ -207,6 +207,7 @@ impl ProcessScanner {
 
             let is_orphaned = raw.ppid <= 1
                 && !classification.is_system_process
+                && !classification.is_persistent_daemon
                 && classification.category != ResourceCategory::Database;
 
             results.push(TrackedResource {
@@ -223,6 +224,7 @@ impl ProcessScanner {
                 is_orphaned,
                 is_protected: classification.is_protected,
                 is_system_process: classification.is_system_process,
+                is_persistent_daemon: classification.is_persistent_daemon,
                 is_docker_container: false,
                 docker_container_id: None,
                 active_client_count: unique_clients.len(),
@@ -352,6 +354,7 @@ fn scan_running_docker_containers_if_alive(now_epoch: f64) -> Vec<TrackedResourc
             is_orphaned: false,
             is_protected: is_db,
             is_system_process: false,
+            is_persistent_daemon: false,
             is_docker_container: true,
             docker_container_id: Some(cid.to_string()),
             active_client_count: 0,
