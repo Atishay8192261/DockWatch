@@ -65,6 +65,8 @@ if [ "$OS" = "Darwin" ]; then
     fi
 
     if [ -n "$APP_SRC" ]; then
+        pkill -x DockWatch >/dev/null 2>&1 || true
+        sleep 0.3
         rm -rf "$APP_DEST"
         cp -R "$APP_SRC" "$APP_DEST"
         xattr -dr com.apple.quarantine "$APP_DEST" 2>/dev/null || true

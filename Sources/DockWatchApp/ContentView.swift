@@ -12,11 +12,24 @@ struct ContentView: View {
     @State private var showOnboarding = !UserDefaults.standard.bool(forKey: "DockWatchHasCompletedOnboarding")
 
     var body: some View {
-        ZStack {
-            VStack(spacing: 0) {
-                headerBar
-                Divider().opacity(0.25)
+        VStack(spacing: 0) {
+            headerBar
+            Divider().opacity(0.25)
 
+            if showOnboarding {
+                OnboardingOverlayView(
+                    isPresented: $showOnboarding,
+                    launchAtLogin: $launchAtLogin,
+                    onToggleLaunchAtLogin: onToggleLaunchAtLogin,
+                    onComplete: {
+                        if !vm.isPinnedToDesktop {
+                            vm.togglePinnedMode()
+                        }
+                        vm.showTransientBanner("Pinned to Desktop — press ⌥⌘D anytime to bring forward")
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
                 if let pending = vm.pendingProtectedStop {
                     protectedConfirmBanner(pending)
                 } else if let banner = vm.statusBanner {
@@ -33,28 +46,22 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-
-            if showOnboarding {
-                OnboardingOverlayView(
-                    isPresented: $showOnboarding,
-                    launchAtLogin: $launchAtLogin,
-                    onToggleLaunchAtLogin: onToggleLaunchAtLogin,
-                    onComplete: {
-                        if !vm.isPinnedToDesktop {
-                            vm.togglePinnedMode()
-                        }
-                        vm.showTransientBanner("Pinned to Desktop — press ⌥⌘D anytime to bring forward")
-                    }
-                )
-            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.secondary.opacity(0.45))
+                .padding(6)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.25), radius: 14, y: 5)
         .onAppear {
             launchAtLogin = isLaunchAtLoginEnabled()
         }
@@ -62,28 +69,54 @@ struct ContentView: View {
 
     private var headerBar: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                // Explicit top-left macOS-style Close (Quit) & Minimize (Hide to Menu Bar) buttons
+                Button(action: onQuit) {
+                    Circle()
+                        .fill(Color.red.opacity(0.85))
+                        .frame(width: 12, height: 12)
+                        .overlay(
+                            Image(systemName: "xmark")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundStyle(.black.opacity(0.65))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Quit DockWatch")
+
+                Button(action: onHidePanel) {
+                    Circle()
+                        .fill(Color.yellow.opacity(0.88))
+                        .frame(width: 12, height: 12)
+                        .overlay(
+                            Image(systemName: "minus")
+                                .font(.system(size: 7, weight: .bold))
+                                .foregroundStyle(.black.opacity(0.65))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Minimize to Menu Bar")
+
+                HStack(spacing: 5) {
                     Image(systemName: "waveform.path.ecg.rectangle")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.teal)
                     Text("DockWatch")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
                 }
+                .padding(.leading, 4)
 
                 Spacer()
 
-                // Simple page switcher
-                Picker("", selection: $vm.activePage) {
-                    ForEach(AppPage.allCases) { page in
-                        HStack(spacing: 4) {
-                            Text(page.rawValue)
+                if !showOnboarding {
+                    Picker("", selection: $vm.activePage) {
+                        ForEach(AppPage.allCases) { page in
+                            Text(page.rawValue).tag(page)
                         }
-                        .tag(page)
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 162)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 170)
 
                 Spacer()
 
@@ -91,19 +124,19 @@ struct ContentView: View {
                     vm.togglePinnedMode()
                 } label: {
                     Image(systemName: vm.isPinnedToDesktop ? "pin.fill" : "macwindow.on.rectangle")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(vm.isPinnedToDesktop ? .orange : .blue)
                         .frame(width: 24, height: 24)
                         .background(Color.primary.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .help(vm.isPinnedToDesktop ? "Pinned on Desktop (click to float above apps)" : "Floating above apps (click to pin to Desktop)")
+                .help(vm.isPinnedToDesktop ? "Pinned on Desktop (click or ⌥⌘D to float)" : "Floating above apps (click or ⌥⌘D to pin to Desktop)")
 
                 Button {
                     Task { await vm.refreshNow() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .frame(width: 24, height: 24)
                         .background(Color.primary.opacity(0.08), in: Circle())
                 }
@@ -123,13 +156,13 @@ struct ContentView: View {
 
                     Divider()
 
-                    Button(vm.isPinnedToDesktop ? "Float Above Windows" : "Pin to Desktop") {
+                    Button(vm.isPinnedToDesktop ? "Float Above Windows (⌥⌘D)" : "Pin to Desktop") {
                         vm.togglePinnedMode()
                     }
                     Button("Show Quick Tour") {
                         showOnboarding = true
                     }
-                    Button("Hide Panel (Menu Bar)") {
+                    Button("Minimize to Menu Bar") {
                         onHidePanel()
                     }
                     Divider()
@@ -138,7 +171,7 @@ struct ContentView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .frame(width: 24, height: 24)
                         .background(Color.primary.opacity(0.08), in: Circle())
                 }
@@ -146,42 +179,43 @@ struct ContentView: View {
                 .frame(width: 24)
             }
 
-            // 1-glance summary strip
-            HStack(spacing: 8) {
-                summaryPill(
-                    icon: "circle.fill",
-                    iconColor: .green,
-                    text: "\(vm.resources.count) Running • \(Formatters.memory(vm.totalMemoryBytes))"
-                ) {
-                    vm.activePage = .running
-                    vm.filterScope = .all
-                }
-
-                if vm.orphanedCount > 0 {
+            if !showOnboarding {
+                HStack(spacing: 8) {
                     summaryPill(
-                        icon: "exclamationmark.triangle.fill",
-                        iconColor: .orange,
-                        text: "\(vm.orphanedCount) Orphaned"
+                        icon: "circle.fill",
+                        iconColor: .green,
+                        text: "\(vm.resources.count) Running • \(Formatters.memory(vm.totalMemoryBytes))"
                     ) {
                         vm.activePage = .running
-                        vm.filterScope = .orphaned
+                        vm.filterScope = .all
                     }
+
+                    if vm.orphanedCount > 0 {
+                        summaryPill(
+                            icon: "exclamationmark.triangle.fill",
+                            iconColor: .orange,
+                            text: "\(vm.orphanedCount) Orphaned"
+                        ) {
+                            vm.activePage = .running
+                            vm.filterScope = .orphaned
+                        }
+                    }
+
+                    let modelCount = vm.localAI.loadedModels.count
+                    summaryPill(
+                        icon: "brain.head.profile",
+                        iconColor: modelCount > 0 ? .purple : .secondary,
+                        text: modelCount > 0 ? "\(modelCount) AI Awake" : "Local AI"
+                    ) {
+                        vm.activePage = .localAI
+                    }
+
+                    Spacer()
+
+                    Text(vm.isPinnedToDesktop ? "Desktop" : "Floating")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
-
-                let modelCount = vm.localAI.loadedModels.count
-                summaryPill(
-                    icon: "brain.head.profile",
-                    iconColor: modelCount > 0 ? .purple : .secondary,
-                    text: modelCount > 0 ? "\(modelCount) AI Awake" : "Local AI"
-                ) {
-                    vm.activePage = .localAI
-                }
-
-                Spacer()
-
-                Text(vm.isPinnedToDesktop ? "Desktop" : "Floating")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 14)

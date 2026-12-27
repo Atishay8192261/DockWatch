@@ -14,7 +14,13 @@ struct DockWatchAppEntry {
 }
 
 final class DesktopWidgetPanel<Content: View>: NSPanel {
+    private let hostingView: NSHostingView<Content>
+
     init(contentRect: NSRect, rootView: Content) {
+        self.hostingView = NSHostingView(rootView: rootView)
+        // CRITICAL: prevent SwiftUI ScrollView/LazyVStack content from auto-expanding the NSPanel past the screen!
+        self.hostingView.sizingOptions = []
+
         super.init(
             contentRect: contentRect,
             styleMask: [.nonactivatingPanel, .fullSizeContentView, .resizable],
@@ -27,17 +33,23 @@ final class DesktopWidgetPanel<Content: View>: NSPanel {
         hasShadow = false
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         isMovableByWindowBackground = true
-        minSize = NSSize(width: 440, height: 380)
+        minSize = NSSize(width: 440, height: 360)
+        setMaxBoundsToScreen()
         setDesktopLevel(true)
 
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.translatesAutoresizingMaskIntoConstraints = true
-        hosting.autoresizingMask = [.width, .height]
-        contentView = hosting
+        hostingView.frame = NSRect(origin: .zero, size: contentRect.size)
+        hostingView.autoresizingMask = [.width, .height]
+        contentView = hostingView
     }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    func setMaxBoundsToScreen() {
+        if let screen = NSScreen.main?.visibleFrame {
+            maxSize = NSSize(width: max(460, screen.width - 40), height: max(400, screen.height - 40))
+        }
+    }
 
     func setDesktopLevel(_ pinnedToDesktop: Bool) {
         if pinnedToDesktop {
@@ -55,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panel: DesktopWidgetPanel<ContentView>?
     private var statusItem: NSStatusItem?
     private var hotKeyRef: EventHotKeyRef?
-    private let frameDefaultsKey = "DockWatchPanelFrame"
+    private let frameDefaultsKey = "DockWatchPanelFrame_v2"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -84,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func setupPanel() {
         let needsOnboarding = !UserDefaults.standard.bool(forKey: "DockWatchHasCompletedOnboarding")
-        let initialFrame = loadSavedFrame() ?? defaultFrame()
+        let initialFrame = clampToScreen(loadSavedFrame() ?? defaultFrame())
         let rootView = ContentView(
             vm: viewModel,
             onHidePanel: { [weak self] in self?.hidePanel() },
@@ -99,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // once completed, ContentView pins to Desktop level unless user toggles Floating.
         viewModel.isPinnedToDesktop = !needsOnboarding
         created.setDesktopLevel(!needsOnboarding)
+        created.setFrame(initialFrame, display: true)
         created.orderFrontRegardless()
         self.panel = created
         viewModel.isPanelVisible = true
@@ -136,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if event.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: viewModel.isPanelVisible ? "Hide Panel" : "Show Panel", action: #selector(toggleVisibility), keyEquivalent: "")
+            menu.addItem(withTitle: viewModel.isPanelVisible ? "Minimize to Menu Bar" : "Show Panel", action: #selector(toggleVisibility), keyEquivalent: "")
             menu.addItem(withTitle: viewModel.isPinnedToDesktop ? "Float Above Apps (⌥⌘D)" : "Pin to Desktop", action: #selector(togglePinMode), keyEquivalent: "")
             menu.addItem(.separator())
             menu.addItem(withTitle: "Quit DockWatch", action: #selector(quitApp), keyEquivalent: "q")
@@ -183,6 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showPanel(floating: Bool) {
         viewModel.isPinnedToDesktop = !floating
         panel?.setDesktopLevel(!floating)
+        if let frame = panel?.frame {
+            panel?.setFrame(clampToScreen(frame), display: true)
+        }
         panel?.orderFrontRegardless()
         viewModel.isPanelVisible = true
         Task { await viewModel.refreshNow() }
@@ -223,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             nil
         )
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x44574B59), id: 1) // 'DWKY'
+        let hotKeyID = EventHotKeyID(signature: OSType(0x44574B59), id: 1)
         RegisterEventHotKey(
             UInt32(kVK_ANSI_D),
             UInt32(optionKey | cmdKey),
@@ -258,24 +274,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func saveFrame() {
         guard let frame = panel?.frame else { return }
-        UserDefaults.standard.set(NSStringFromRect(frame), forKey: frameDefaultsKey)
+        UserDefaults.standard.set(NSStringFromRect(clampToScreen(frame)), forKey: frameDefaultsKey)
     }
 
     private func loadSavedFrame() -> NSRect? {
         guard let str = UserDefaults.standard.string(forKey: frameDefaultsKey) else { return nil }
         let rect = NSRectFromString(str)
-        return rect.width >= 360 && rect.height >= 320 ? rect : nil
+        return rect.width >= 440 && rect.height >= 360 ? rect : nil
     }
 
     private func defaultFrame() -> NSRect {
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let width: CGFloat = 520
-        let height: CGFloat = 620
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let width: CGFloat = min(500, screen.width - 40)
+        let height: CGFloat = min(560, screen.height - 60)
         return NSRect(
-            x: screen.maxX - width - 24,
-            y: screen.maxY - height - 24,
+            x: screen.maxX - width - 20,
+            y: screen.maxY - height - 20,
             width: width,
             height: height
         )
+    }
+
+    private func clampToScreen(_ rect: NSRect) -> NSRect {
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let maxW = max(440, screen.width - 24)
+        let maxH = max(360, screen.height - 24)
+        let w = min(max(440, rect.width), maxW)
+        let h = min(max(360, rect.height), maxH)
+        let x = min(max(screen.minX + 12, rect.origin.x), screen.maxX - w - 12)
+        let y = min(max(screen.minY + 12, rect.origin.y), screen.maxY - h - 12)
+        return NSRect(x: x, y: y, width: w, height: h)
     }
 }

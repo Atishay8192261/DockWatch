@@ -68,9 +68,16 @@ impl LedgerStore {
             .as_ref()
             .and_then(|e| e.spawned_by.clone())
             .or_else(|| observed_spawner.map(str::to_string));
-        let client = observed_client_app
+        let clean_observed_client = observed_client_app
+            .filter(|c| !c.eq_ignore_ascii_case("DockWatch"));
+        let client = clean_observed_client
             .map(str::to_string)
-            .or_else(|| existing.as_ref().and_then(|e| e.last_client_app.clone()));
+            .or_else(|| {
+                existing
+                    .as_ref()
+                    .and_then(|e| e.last_client_app.clone())
+                    .filter(|c| !c.eq_ignore_ascii_case("DockWatch"))
+            });
         let first_seen = existing
             .as_ref()
             .map(|e| e.first_seen_at)

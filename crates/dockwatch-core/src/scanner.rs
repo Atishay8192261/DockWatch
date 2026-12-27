@@ -109,13 +109,15 @@ impl ProcessScanner {
             listen_ports.sort_unstable();
             let est_remote = remote_ports_by_pid.remove(&pid_i32).unwrap_or_default();
 
-            if !est_remote.is_empty() {
+            if !est_remote.is_empty() && pid_i32 != current_pid.as_u32() as i32 {
                 let app_label = classifier::detect_app_label(&name, &exec_path, &cmdline);
-                for rport in &est_remote {
-                    port_to_clients
-                        .entry(*rport)
-                        .or_default()
-                        .push(app_label.clone());
+                if !app_label.to_lowercase().contains("dockwatch") {
+                    for rport in &est_remote {
+                        port_to_clients
+                            .entry(*rport)
+                            .or_default()
+                            .push(app_label.clone());
+                    }
                 }
             }
 

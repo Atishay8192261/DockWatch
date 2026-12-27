@@ -137,7 +137,7 @@ struct LocalAIView: View {
     }
 
     private func modelSubtitle(_ model: LoadedLLMModel) -> String {
-        var bits: [String] = [model.runtime, ":\(model.port)"]
+        var bits: [String] = [model.runtime, ":\(String(model.port))"]
         if model.vramBytes > 0 {
             bits.append(Formatters.memory(model.vramBytes))
         }

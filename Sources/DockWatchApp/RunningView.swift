@@ -196,7 +196,7 @@ private struct ResourceRow: View {
                             .lineLimit(1)
 
                         if let port = item.primaryPort {
-                            Text(":\(port)\(item.ports.count > 1 ? " +\(item.ports.count - 1)" : "")")
+                            Text(":\(String(port))\(item.ports.count > 1 ? " +\(item.ports.count - 1)" : "")")
                                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
@@ -318,7 +318,7 @@ private struct ResourceRow: View {
             .foregroundStyle(.secondary)
 
             if !item.ports.isEmpty {
-                Text("Open ports: \(item.ports.map { ":\($0)" }.joined(separator: ", "))")
+                Text("Open ports: \(item.ports.map { ":\(String($0))" }.joined(separator: ", "))")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
