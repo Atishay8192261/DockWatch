@@ -11,10 +11,16 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 cd "$ROOT_DIR"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 
+if ! xcrun --find clang >/dev/null 2>&1 && [ -d /Library/Developer/CommandLineTools ]; then
+    export DEVELOPER_DIR="/Library/Developer/CommandLineTools"
+    export SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
+    export PATH="/Library/Developer/CommandLineTools/usr/bin:${PATH}"
+fi
+
 echo "Building Rust core static library (aarch64-apple-darwin)..."
 cargo build --release --target aarch64-apple-darwin -p dockwatch-core
 
-echo "Building cross-platform Rust CLI (release)..."
+echo "Building cross-platform Rust CLI (release)... "
 cargo build --release -p dockwatch-cli
 
 echo "Building native macOS DockWatch UI (release)..."

@@ -76,7 +76,7 @@ enum SnapshotRenderer {
             .preferredColorScheme(.dark)
         }
 
-        // 4. Narrow minimum width (480px) Floating + Local AI badge stress test
+        // 4. Narrow minimum width (500px) On Top + Wallpaper/Ghost labels + Local AI badge stress test
         let narrowVM = DockWatchViewModel()
         narrowVM.resources = liveResources
         let sampleModelJSON = Data(#"{"id":"sample","name":"gpt-oss:20b","runtime":"Ollama","port":11434,"sizeBytes":12000000000,"vramBytes":12000000000}"#.utf8)
@@ -88,13 +88,14 @@ enum SnapshotRenderer {
             activeStreamingTokPerSec: liveAI.activeStreamingTokPerSec,
             serverLogPath: liveAI.serverLogPath
         )
-        narrowVM.isPinnedToDesktop = false
+        narrowVM.isPinnedToDesktop = true
+        narrowVM.isGhostFadeEnabled = true
         narrowVM.activePage = .running
 
         renderCard(
-            name: "04_running_narrow_480.png",
+            name: "04_running_min_500.png",
             dirURL: dirURL,
-            width: 480,
+            width: 500,
             height: 560
         ) {
             ContentView(

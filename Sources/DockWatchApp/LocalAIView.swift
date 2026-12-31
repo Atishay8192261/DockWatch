@@ -282,7 +282,8 @@ struct LocalAIView: View {
                                         if let key: String = proxy.value(atX: relX),
                                            let idx = Int(key),
                                            runs.indices.contains(idx) {
-                                            selectedRunID = runs[idx].id
+                                            let tappedID = runs[idx].id
+                                            selectedRunID = (selectedRunID == tappedID) ? nil : tappedID
                                         }
                                     }
                                 }

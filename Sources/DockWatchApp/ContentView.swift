@@ -11,7 +11,6 @@ struct ContentView: View {
 
     @State private var launchAtLogin = false
     @State private var showOnboarding: Bool
-    @State private var isReopenTour: Bool = false
     @State private var isHoveringTraffic: Bool = false
 
     init(
@@ -43,12 +42,8 @@ struct ContentView: View {
                     launchAtLogin: $launchAtLogin,
                     onToggleLaunchAtLogin: onToggleLaunchAtLogin,
                     onComplete: {
-                        // Only auto-pin on first launch; don't yank Floating users back to Desktop when re-viewing the tour
-                        if !isReopenTour && !vm.isPinnedToDesktop {
-                            vm.togglePinnedMode()
-                            vm.showTransientBanner("Pinned to Desktop — press ⌥⌘D anytime to float")
-                        }
-                        isReopenTour = false
+                        // Stay On Top cleanly right after onboarding so users land directly in the live dashboard
+                        vm.showTransientBanner("Ready — drag top bar to move, any edge/corner to resize, or click Wallpaper")
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,7 +76,7 @@ struct ContentView: View {
                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
         )
         .overlay {
-            FourCornerResizeOverlay()
+            FourEdgeAndCornerResizeOverlay()
         }
         .shadow(color: .black.opacity(0.24), radius: 14, y: 5)
         .onAppear {
@@ -97,7 +92,7 @@ struct ContentView: View {
 
     private var headerBar: some View {
         HStack(spacing: 5) {
-            // Standard macOS controls: Red closes/quits cleanly; Yellow minimizes to Menu Bar
+            // Standard macOS controls: Red closes/quits cleanly; Yellow minimizes to Dock & Menu Bar
             HStack(spacing: 5) {
                 Button(action: onQuit) {
                     Circle()
@@ -106,7 +101,7 @@ struct ContentView: View {
                         .overlay(
                             Image(systemName: "xmark")
                                 .font(.system(size: 7.5, weight: .heavy))
-                                .foregroundStyle(.black.opacity(isHoveringTraffic ? 0.90 : 0.60))
+                                .foregroundStyle(.black.opacity(isHoveringTraffic ? 0.90 : 0.62))
                         )
                 }
                 .buttonStyle(.plain)
@@ -120,16 +115,17 @@ struct ContentView: View {
                         .overlay(
                             Image(systemName: "minus")
                                 .font(.system(size: 8, weight: .heavy))
-                                .foregroundStyle(.black.opacity(isHoveringTraffic ? 0.90 : 0.62))
+                                .foregroundStyle(.black.opacity(isHoveringTraffic ? 0.90 : 0.64))
                         )
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("m", modifiers: .command)
-                .help("Minimize to Menu Bar (⌘M — keeps watching silently)")
+                .help("Minimize to Dock & Menu Bar (⌘M — click Dock, ⌘Tab, or ⌥⌘D to reopen)")
             }
             .onHover { isHoveringTraffic = $0 }
             .fixedSize()
 
+            // Branding passes pointer hits through to WindowDragHandle so dragging "DockWatch" moves cleanly
             HStack(spacing: 4) {
                 Image(systemName: "waveform.path.ecg.rectangle")
                     .font(.system(size: 13.5, weight: .semibold))
@@ -140,6 +136,7 @@ struct ContentView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             .fixedSize()
+            .allowsHitTesting(false)
 
             Spacer(minLength: 2)
 
@@ -149,15 +146,15 @@ struct ContentView: View {
 
             Spacer(minLength: 2)
 
-            // Explicit Pin/Float mode pill
+            // Explicit plain-English mode pill: On Top vs Wallpaper
             Button {
                 vm.togglePinnedMode()
             } label: {
                 HStack(spacing: 3.5) {
                     Image(systemName: vm.isPinnedToDesktop ? "pin.fill" : "macwindow.on.rectangle")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text(vm.isPinnedToDesktop ? "Wallpaper" : "On Top")
                         .font(.system(size: 10, weight: .semibold))
-                    Text(vm.isPinnedToDesktop ? "Desktop" : "Floating")
-                        .font(.system(size: 10.5, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -168,28 +165,39 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
-            .help(vm.isPinnedToDesktop ? "Pinned on Desktop wallpaper (click or ⌥⌘D to float)" : "Floating above apps (click or ⌥⌘D to pin to Desktop)")
+            .help(
+                vm.isPinnedToDesktop
+                    ? "Pinned on Wallpaper behind apps (click or ⌥⌘D to float On Top)"
+                    : "Floating On Top of windows (click or ⌥⌘D to pin behind apps on Wallpaper)"
+            )
 
-            // Ghost Auto-Fade toggle: fades Floating panel see-through unless hovered
+            // Explicitly labeled Ghost Auto-Fade pill
             Button {
                 vm.toggleGhostFade()
             } label: {
                 let activeGhost = vm.isGhostFadeEnabled && !vm.isPinnedToDesktop
-                Image(systemName: vm.isGhostFadeEnabled ? "eye" : "eye.slash")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(activeGhost ? .teal : (vm.isGhostFadeEnabled ? .primary.opacity(0.8) : .secondary))
-                    .frame(width: 25, height: 25)
-                    .background(
-                        activeGhost ? Color.teal.opacity(0.20) : Color.primary.opacity(0.10),
-                        in: Circle()
-                    )
+                HStack(spacing: 3.5) {
+                    Image(systemName: vm.isGhostFadeEnabled ? "eye" : "eye.slash")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("Ghost")
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(activeGhost ? .teal : (vm.isGhostFadeEnabled ? .primary.opacity(0.85) : .secondary))
+                .padding(.horizontal, 7)
+                .frame(height: 25)
+                .background(
+                    activeGhost ? Color.teal.opacity(0.22) : Color.primary.opacity(0.10),
+                    in: Capsule()
+                )
             }
             .buttonStyle(.plain)
             .fixedSize()
             .help(
                 vm.isGhostFadeEnabled
-                    ? "Ghost Float ON: fades transparent while Floating unless hovered (click to turn off)"
-                    : "Ghost Float OFF: click to fade see-through when Floating & unhovered"
+                    ? "Ghost ON: fades see-through when On Top & unhovered (click to stay solid frosted)"
+                    : "Ghost OFF: click to auto-fade transparent unless hovered"
             )
 
             Button {
@@ -197,7 +205,7 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .frame(width: 25, height: 25)
+                    .frame(width: 24, height: 24)
                     .background(Color.primary.opacity(0.10), in: Circle())
             }
             .buttonStyle(.plain)
@@ -210,7 +218,7 @@ struct ContentView: View {
                         Task { await vm.refreshNow() }
                     }
 
-                Toggle("Ghost Auto-Fade (Transparent When Unhovered)", isOn: Binding(
+                Toggle("Ghost Mode (Transparent Until Hovered)", isOn: Binding(
                     get: { vm.isGhostFadeEnabled },
                     set: { _ in vm.toggleGhostFade() }
                 ))
@@ -229,6 +237,11 @@ struct ContentView: View {
                     }
                 }
 
+                Toggle("Menu Bar Only (Hide Dock Icon)", isOn: Binding(
+                    get: { vm.hideDockIcon },
+                    set: { vm.setHideDockIcon($0) }
+                ))
+
                 Toggle("Start at Login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, _ in
                         launchAtLogin = onToggleLaunchAtLogin()
@@ -236,14 +249,13 @@ struct ContentView: View {
 
                 Divider()
 
-                Button(vm.isPinnedToDesktop ? "Float Above Windows (⌥⌘D)" : "Pin to Desktop") {
+                Button(vm.isPinnedToDesktop ? "Float On Top (⌥⌘D)" : "Pin Behind Apps on Wallpaper") {
                     vm.togglePinnedMode()
                 }
                 Button("Show Quick Tour") {
-                    isReopenTour = true
                     showOnboarding = true
                 }
-                Button("Minimize to Menu Bar") {
+                Button("Minimize to Dock & Menu Bar") {
                     onHidePanel()
                 }
                 Divider()
@@ -253,15 +265,15 @@ struct ContentView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 25, height: 25)
+                    .frame(width: 24, height: 24)
                     .background(Color.primary.opacity(0.10), in: Circle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
-            .frame(width: 25, height: 25)
+            .frame(width: 24, height: 24)
             .fixedSize()
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 8)
         .background(WindowDragHandle())
@@ -295,7 +307,7 @@ struct ContentView: View {
         } label: {
             HStack(spacing: 4) {
                 Text(label)
-                    .font(.system(size: 11.5, weight: isActive ? .bold : .medium))
+                    .font(.system(size: 11, weight: isActive ? .bold : .medium))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 if let badge {
@@ -309,7 +321,7 @@ struct ContentView: View {
                         .foregroundStyle(isActive ? .primary : badgeTint)
                 }
             }
-            .padding(.horizontal, 7.5)
+            .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .background(isActive ? Color.primary.opacity(0.16) : Color.clear, in: Capsule())
             .foregroundStyle(isActive ? .primary : .secondary)
@@ -344,14 +356,39 @@ struct ContentView: View {
     }
 }
 
-private struct WindowDragHandle: NSViewRepresentable {
+struct WindowDragHandle: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         DraggableAreaView()
     }
+
     func updateNSView(_ nsView: NSView, context: Context) {}
 
-    private final class DraggableAreaView: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
+    final class DraggableAreaView: NSView {
+        private var startPoint: NSPoint = .zero
+        private var startOrigin: NSPoint = .zero
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            startPoint = NSEvent.mouseLocation
+            startOrigin = window.frame.origin
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window else { return }
+            let cur = NSEvent.mouseLocation
+            applyDragDelta(dx: cur.x - startPoint.x, dy: cur.y - startPoint.y, from: startOrigin, on: window)
+        }
+
+        func applyDragDelta(dx: CGFloat, dy: CGFloat, from origin: NSPoint, on window: NSWindow) {
+            let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+            let w = window.frame.width
+            let h = window.frame.height
+            let newX = min(max(visible.minX + 12, origin.x + dx), visible.maxX - w - 12)
+            let newY = min(max(visible.minY + 12, origin.y + dy), visible.maxY - h - 12)
+            window.setFrameOrigin(NSPoint(x: newX, y: newY))
+        }
     }
 }
 
@@ -375,38 +412,59 @@ private struct BehindWindowBlurView: NSViewRepresentable {
     }
 }
 
-private struct FourCornerResizeOverlay: View {
+struct ResizeEdges: OptionSet {
+    let rawValue: Int
+    static let left = ResizeEdges(rawValue: 1 << 0)
+    static let right = ResizeEdges(rawValue: 1 << 1)
+    static let top = ResizeEdges(rawValue: 1 << 2)
+    static let bottom = ResizeEdges(rawValue: 1 << 3)
+
+    static let topLeft: ResizeEdges = [.top, .left]
+    static let topRight: ResizeEdges = [.top, .right]
+    static let bottomLeft: ResizeEdges = [.bottom, .left]
+    static let bottomRight: ResizeEdges = [.bottom, .right]
+}
+
+private struct FourEdgeAndCornerResizeOverlay: View {
     var body: some View {
-        VStack {
-            HStack {
-                CornerResizeGrip(corner: .topLeft, baseOpacity: 0.24, hitSize: 11)
-                Spacer()
-                CornerResizeGrip(corner: .topRight, baseOpacity: 0.24, hitSize: 11)
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                CornerResizeGrip(edges: .topLeft, baseOpacity: 0.28, hitSize: 12)
+                EdgeResizeHandle(edges: .top)
+                    .frame(height: 5)
+                    .frame(maxWidth: .infinity)
+                CornerResizeGrip(edges: .topRight, baseOpacity: 0.28, hitSize: 12)
             }
-            Spacer()
-            HStack {
-                CornerResizeGrip(corner: .bottomLeft, baseOpacity: 0.48, hitSize: 16)
+            HStack(spacing: 0) {
+                EdgeResizeHandle(edges: .left)
+                    .frame(width: 5)
+                    .frame(maxHeight: .infinity)
                 Spacer()
-                CornerResizeGrip(corner: .bottomRight, baseOpacity: 0.48, hitSize: 16)
+                EdgeResizeHandle(edges: .right)
+                    .frame(width: 5)
+                    .frame(maxHeight: .infinity)
+            }
+            HStack(alignment: .bottom, spacing: 0) {
+                CornerResizeGrip(edges: .bottomLeft, baseOpacity: 0.52, hitSize: 16)
+                EdgeResizeHandle(edges: .bottom)
+                    .frame(height: 5)
+                    .frame(maxWidth: .infinity)
+                CornerResizeGrip(edges: .bottomRight, baseOpacity: 0.52, hitSize: 16)
             }
         }
         .allowsHitTesting(true)
     }
 }
 
-private enum ResizeCorner {
-    case topLeft, topRight, bottomLeft, bottomRight
-}
-
 private struct CornerResizeGrip: View {
-    let corner: ResizeCorner
+    let edges: ResizeEdges
     let baseOpacity: Double
     let hitSize: CGFloat
     @State private var isHovering = false
 
     var body: some View {
         ZStack {
-            CornerResizeNSView(corner: corner)
+            EdgeResizeHandle(edges: edges)
                 .frame(width: hitSize, height: hitSize)
 
             cornerArcIndicator
@@ -414,21 +472,22 @@ private struct CornerResizeGrip: View {
         }
         .frame(width: hitSize, height: hitSize)
         .onHover { isHovering = $0 }
-        .help("Drag any corner to resize")
+        .help("Drag corner or edge to resize")
     }
 
     private var cornerArcIndicator: some View {
         let radius: CGFloat = hitSize >= 15 ? 9 : 7
-        let (center, startAngle, endAngle): (CGPoint, Angle, Angle) = switch corner {
-        case .topLeft:
-            (CGPoint(x: hitSize - 2, y: hitSize - 2), .degrees(190), .degrees(260))
-        case .topRight:
-            (CGPoint(x: 2, y: hitSize - 2), .degrees(280), .degrees(350))
-        case .bottomRight:
-            (CGPoint(x: 3, y: 3), .degrees(10), .degrees(80))
-        case .bottomLeft:
-            (CGPoint(x: hitSize - 3, y: 3), .degrees(100), .degrees(170))
-        }
+        let (center, startAngle, endAngle): (CGPoint, Angle, Angle) = {
+            if edges == .topLeft {
+                return (CGPoint(x: hitSize - 2, y: hitSize - 2), .degrees(190), .degrees(260))
+            } else if edges == .topRight {
+                return (CGPoint(x: 2, y: hitSize - 2), .degrees(280), .degrees(350))
+            } else if edges == .bottomRight {
+                return (CGPoint(x: 3, y: 3), .degrees(10), .degrees(80))
+            } else {
+                return (CGPoint(x: hitSize - 3, y: 3), .degrees(100), .degrees(170))
+            }
+        }()
 
         return Path { path in
             path.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
@@ -438,24 +497,27 @@ private struct CornerResizeGrip: View {
     }
 }
 
-private struct CornerResizeNSView: NSViewRepresentable {
-    let corner: ResizeCorner
+struct EdgeResizeHandle: NSViewRepresentable {
+    let edges: ResizeEdges
 
-    func makeNSView(context: Context) -> CornerHandleView {
-        CornerHandleView(corner: corner)
+    func makeNSView(context: Context) -> ResizeHandleNSView {
+        ResizeHandleNSView(edges: edges)
     }
 
-    func updateNSView(_ nsView: CornerHandleView, context: Context) {
-        nsView.corner = corner
+    func updateNSView(_ nsView: ResizeHandleNSView, context: Context) {
+        if nsView.edges != edges {
+            nsView.edges = edges
+        }
+        nsView.window?.invalidateCursorRects(for: nsView)
     }
 
-    final class CornerHandleView: NSView {
-        var corner: ResizeCorner
+    final class ResizeHandleNSView: NSView {
+        var edges: ResizeEdges
         private var startPoint: NSPoint = .zero
         private var startFrame: NSRect = .zero
 
-        init(corner: ResizeCorner) {
-            self.corner = corner
+        init(edges: ResizeEdges) {
+            self.edges = edges
             super.init(frame: .zero)
         }
 
@@ -463,25 +525,27 @@ private struct CornerResizeNSView: NSViewRepresentable {
             fatalError("init(coder:) has not been implemented")
         }
 
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         override func resetCursorRects() {
             addCursorRect(bounds, cursor: resizeCursor)
         }
 
         private var resizeCursor: NSCursor {
-            if #available(macOS 15.0, *) {
-                switch corner {
-                case .topLeft:
-                    return .frameResize(position: .topLeft, directions: .all)
-                case .topRight:
-                    return .frameResize(position: .topRight, directions: .all)
-                case .bottomLeft:
-                    return .frameResize(position: .bottomLeft, directions: .all)
-                case .bottomRight:
+            let isCorner = (edges.contains(.left) || edges.contains(.right)) && (edges.contains(.top) || edges.contains(.bottom))
+            if isCorner {
+                if #available(macOS 15.0, *) {
+                    if edges == .topLeft { return .frameResize(position: .topLeft, directions: .all) }
+                    if edges == .topRight { return .frameResize(position: .topRight, directions: .all) }
+                    if edges == .bottomLeft { return .frameResize(position: .bottomLeft, directions: .all) }
                     return .frameResize(position: .bottomRight, directions: .all)
                 }
-            } else {
-                return .crosshair
+                return .resizeLeftRight
             }
+            if edges.contains(.left) || edges.contains(.right) {
+                return .resizeLeftRight
+            }
+            return .resizeUpDown
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -493,49 +557,39 @@ private struct CornerResizeNSView: NSViewRepresentable {
         override func mouseDragged(with event: NSEvent) {
             guard let window else { return }
             let current = NSEvent.mouseLocation
-            let dx = current.x - startPoint.x
-            let dy = current.y - startPoint.y
+            applyResizeDelta(
+                dx: current.x - startPoint.x,
+                dy: current.y - startPoint.y,
+                from: startFrame,
+                on: window
+            )
+        }
 
+        func applyResizeDelta(dx: CGFloat, dy: CGFloat, from baseFrame: NSRect, on window: NSWindow) {
             let minW = window.minSize.width
             let minH = window.minSize.height
             let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
 
-            var newFrame = startFrame
+            var newFrame = baseFrame
 
-            switch corner {
-            case .topLeft:
-                let maxLeftW = startFrame.maxX - (visible.minX + 12)
-                let w = min(max(minW, startFrame.width - dx), maxLeftW)
-                newFrame.origin.x = startFrame.maxX - w
+            if edges.contains(.left) {
+                let maxLeftW = baseFrame.maxX - (visible.minX + 12)
+                let w = min(max(minW, baseFrame.width - dx), maxLeftW)
+                newFrame.origin.x = baseFrame.maxX - w
                 newFrame.size.width = w
+            } else if edges.contains(.right) {
+                let maxRightW = (visible.maxX - 12) - baseFrame.origin.x
+                newFrame.size.width = min(max(minW, baseFrame.width + dx), maxRightW)
+            }
 
-                let maxTopH = (visible.maxY - 12) - startFrame.origin.y
-                let h = min(max(minH, startFrame.height + dy), maxTopH)
+            if edges.contains(.bottom) {
+                let maxBottomH = baseFrame.maxY - (visible.minY + 12)
+                let h = min(max(minH, baseFrame.height - dy), maxBottomH)
+                newFrame.origin.y = baseFrame.maxY - h
                 newFrame.size.height = h
-            case .topRight:
-                let maxRightW = (visible.maxX - 12) - startFrame.origin.x
-                newFrame.size.width = min(max(minW, startFrame.width + dx), maxRightW)
-
-                let maxTopH = (visible.maxY - 12) - startFrame.origin.y
-                newFrame.size.height = min(max(minH, startFrame.height + dy), maxTopH)
-            case .bottomLeft:
-                let maxLeftW = startFrame.maxX - (visible.minX + 12)
-                let w = min(max(minW, startFrame.width - dx), maxLeftW)
-                newFrame.origin.x = startFrame.maxX - w
-                newFrame.size.width = w
-
-                let maxBottomH = startFrame.maxY - (visible.minY + 12)
-                let h = min(max(minH, startFrame.height - dy), maxBottomH)
-                newFrame.origin.y = startFrame.maxY - h
-                newFrame.size.height = h
-            case .bottomRight:
-                let maxRightW = (visible.maxX - 12) - startFrame.origin.x
-                newFrame.size.width = min(max(minW, startFrame.width + dx), maxRightW)
-
-                let maxBottomH = startFrame.maxY - (visible.minY + 12)
-                let h = min(max(minH, startFrame.height - dy), maxBottomH)
-                newFrame.origin.y = startFrame.maxY - h
-                newFrame.size.height = h
+            } else if edges.contains(.top) {
+                let maxTopH = (visible.maxY - 12) - baseFrame.origin.y
+                newFrame.size.height = min(max(minH, baseFrame.height + dy), maxTopH)
             }
 
             window.setFrame(newFrame, display: true)

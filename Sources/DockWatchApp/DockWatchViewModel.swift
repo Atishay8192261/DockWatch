@@ -16,10 +16,12 @@ final class DockWatchViewModel {
     var searchText: String = ""
     var showSystemProcesses: Bool = false
 
-    var isPinnedToDesktop: Bool = UserDefaults.standard.object(forKey: "DockWatchPinnedToDesktop") as? Bool ?? true
-    var isGhostFadeEnabled: Bool = UserDefaults.standard.object(forKey: "DockWatchGhostFade") as? Bool ?? true
+    var isPinnedToDesktop: Bool = UserDefaults.standard.object(forKey: "DockWatchPinnedToDesktop") as? Bool ?? false
+    var isGhostFadeEnabled: Bool = UserDefaults.standard.object(forKey: "DockWatchGhostFade") as? Bool ?? false
+    var hideDockIcon: Bool = UserDefaults.standard.bool(forKey: "DockWatchHideDockIcon")
     var glassShade: GlassShade = GlassShade(rawValue: UserDefaults.standard.string(forKey: "DockWatchGlassShade") ?? "") ?? .clear
     var isOnboardingActive: Bool = false
+    var isMenuTracking: Bool = false
     var isPanelVisible: Bool = true
     var isScreenAsleep: Bool = false
 
@@ -39,6 +41,7 @@ final class DockWatchViewModel {
 
     var onWindowLevelChanged: ((Bool) -> Void)?
     var onGhostStateChanged: (() -> Void)?
+    var onDockVisibilityChanged: ((Bool) -> Void)?
     var onStatusSummaryChanged: ((Int, Int, Int) -> Void)?
 
     func startMonitoring() {
@@ -287,6 +290,11 @@ final class DockWatchViewModel {
         UserDefaults.standard.set(isPinnedToDesktop, forKey: "DockWatchPinnedToDesktop")
         onWindowLevelChanged?(isPinnedToDesktop)
         onGhostStateChanged?()
+        if isPinnedToDesktop {
+            showTransientBanner("Pinned to Wallpaper — press ⌥⌘D or click Dock icon to bring back On Top")
+        } else {
+            showTransientBanner("Floating On Top — stays above windows cleanly")
+        }
     }
 
     func toggleGhostFade() {
@@ -295,9 +303,15 @@ final class DockWatchViewModel {
         onGhostStateChanged?()
         showTransientBanner(
             isGhostFadeEnabled
-                ? "Ghost Float ON — turns see-through until you hover"
-                : "Ghost Float OFF — stays crisp while floating"
+                ? "Ghost ON — turns see-through until you hover"
+                : "Ghost OFF — stays crystal clear while floating"
         )
+    }
+
+    func setHideDockIcon(_ hidden: Bool) {
+        hideDockIcon = hidden
+        UserDefaults.standard.set(hidden, forKey: "DockWatchHideDockIcon")
+        onDockVisibilityChanged?(hidden)
     }
 
     func setGlassShade(_ shade: GlassShade) {

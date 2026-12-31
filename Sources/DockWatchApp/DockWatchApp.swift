@@ -16,6 +16,14 @@ struct DockWatchAppEntry {
             return
         }
 
+        if args.contains("--verify-ui") {
+            let _ = NSApplication.shared
+            MainActor.assumeIsolated {
+                LiveUIVerifier.runAllChecksAndExit()
+            }
+            return
+        }
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -23,7 +31,7 @@ struct DockWatchAppEntry {
     }
 }
 
-final class DesktopWidgetPanel<Content: View>: NSPanel {
+final class DesktopWidgetWindow<Content: View>: NSWindow {
     private let hostingView: NSHostingView<Content>
     private let hoverContainer: HoverTrackingView
 
@@ -35,20 +43,21 @@ final class DesktopWidgetPanel<Content: View>: NSPanel {
 
         super.init(
             contentRect: contentRect,
-            styleMask: [.nonactivatingPanel, .fullSizeContentView, .resizable],
+            styleMask: [.borderless, .resizable],
             backing: .buffered,
             defer: false
         )
 
+        title = "DockWatch"
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        // Restrict dragging to the header bar via WindowDragHandle so text/scrollbars aren't hijacked
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
         isMovableByWindowBackground = false
-        minSize = NSSize(width: 480, height: 380)
+        minSize = NSSize(width: 500, height: 390)
         setMaxBoundsToScreen()
-        setDesktopLevel(true)
+        setDesktopLevel(false)
 
         hostingView.frame = hoverContainer.bounds
         hostingView.autoresizingMask = [.width, .height]
@@ -58,11 +67,11 @@ final class DesktopWidgetPanel<Content: View>: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+    override var canBecomeMain: Bool { true }
 
     func setMaxBoundsToScreen() {
         if let screen = NSScreen.main?.visibleFrame {
-            maxSize = NSSize(width: max(480, screen.width - 40), height: max(400, screen.height - 40))
+            maxSize = NSSize(width: max(500, screen.width - 40), height: max(400, screen.height - 40))
         }
     }
 
@@ -70,8 +79,10 @@ final class DesktopWidgetPanel<Content: View>: NSPanel {
         if pinnedToDesktop {
             let desktopLevel = Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
             level = NSWindow.Level(rawValue: desktopLevel)
+            collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else {
             level = .floating
+            collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         }
     }
 }
@@ -107,18 +118,19 @@ final class HoverTrackingView: NSView {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let viewModel = DockWatchViewModel()
-    private var panel: DesktopWidgetPanel<ContentView>?
+    private var panel: DesktopWidgetWindow<ContentView>?
     private var statusItem: NSStatusItem?
     private var hotKeyRef: EventHotKeyRef?
-    private let frameDefaultsKey = "DockWatchPanelFrame_v2"
+    private let frameDefaultsKey = "DockWatchPanelFrame_v3"
     private var isMouseInsidePanel = false
+    private var summaryLine = "0 running"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-
+        applyActivationPolicy(hideDockIcon: viewModel.hideDockIcon)
+        setupMainMenu()
         setupPanel()
         setupStatusItem()
-        setupPowerObservers()
+        setupObservers()
         registerGlobalHotkey()
 
         viewModel.onWindowLevelChanged = { [weak self] pinned in
@@ -128,6 +140,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         viewModel.onGhostStateChanged = { [weak self] in
             self?.updateGhostAlpha()
         }
+        viewModel.onDockVisibilityChanged = { [weak self] hidden in
+            self?.applyActivationPolicy(hideDockIcon: hidden)
+            if !hidden {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
         viewModel.onStatusSummaryChanged = { [weak self] total, attention, models in
             self?.updateStatusButton(total: total, attention: attention, models: models)
         }
@@ -135,11 +153,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         viewModel.startMonitoring()
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        restorePanelOnTop()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         viewModel.stopMonitoring()
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
         }
+    }
+
+    private func applyActivationPolicy(hideDockIcon: Bool) {
+        NSApp.setActivationPolicy(hideDockIcon ? .accessory : .regular)
+    }
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "DockWatch")
+        appMenu.addItem(withTitle: "Bring DockWatch to Front", action: #selector(bringToFrontMenuAction), keyEquivalent: "0")
+        appMenu.addItem(withTitle: "Minimize to Tray", action: #selector(minimizeMenuAction), keyEquivalent: "m")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit DockWatch", action: #selector(quitApp), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupPanel() {
@@ -153,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             onQuit: { NSApp.terminate(nil) }
         )
 
-        let created = DesktopWidgetPanel(
+        let created = DesktopWidgetWindow(
             contentRect: initialFrame,
             rootView: rootView,
             onHoverChanged: { [weak self] hovering in
@@ -165,23 +216,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         created.delegate = self
 
+        // Never drop behind apps on initial launch or before onboarding is complete
         let startPinned = !needsOnboarding && viewModel.isPinnedToDesktop
         viewModel.isPinnedToDesktop = startPinned
         created.setDesktopLevel(startPinned)
         created.setFrame(initialFrame, display: true)
-        created.orderFrontRegardless()
         self.panel = created
         viewModel.isPanelVisible = true
+
+        if !startPinned {
+            created.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            created.orderFrontRegardless()
+        }
         updateGhostAlpha()
     }
 
     private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
             button.image = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "DockWatch")
-            button.imagePosition = .imageLeading
-            button.title = " 0"
-            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+            button.toolTip = "DockWatch (Click to bring on top • Right-click for menu)"
             button.target = self
             button.action = #selector(handleStatusBarClick)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -190,26 +246,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateStatusButton(total: Int, attention: Int, models: Int) {
-        guard let button = statusItem?.button else { return }
-        var title = " \(total)"
-        if models > 0 {
-            title += " · \(models) AI"
-        }
-        button.title = title
-        button.toolTip = "DockWatch: \(total) running • \(attention) need attention • \(models) AI awake (Click or ⌥⌘D)"
+        summaryLine = "\(total) running • \(attention) left behind • \(models) AI awake"
+        statusItem?.button?.toolTip = "DockWatch: \(summaryLine) (Click to show • ⌥⌘D)"
     }
 
     @objc private func handleStatusBarClick() {
         guard let event = NSApp.currentEvent else {
-            toggleSummonFloat()
+            restorePanelOnTop()
             return
         }
         if event.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: viewModel.isPanelVisible ? "Minimize to Menu Bar" : "Show Panel", action: #selector(toggleVisibility), keyEquivalent: "")
-            menu.addItem(withTitle: viewModel.isPinnedToDesktop ? "Float Above Apps (⌥⌘D)" : "Pin to Desktop", action: #selector(togglePinMode), keyEquivalent: "")
+            let header = NSMenuItem(title: summaryLine, action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            menu.addItem(.separator())
+            menu.addItem(withTitle: viewModel.isPanelVisible ? "Minimize to Tray" : "Show DockWatch On Top", action: #selector(toggleVisibility), keyEquivalent: "")
+            menu.addItem(withTitle: viewModel.isPinnedToDesktop ? "Float On Top (⌥⌘D)" : "Pin to Wallpaper Behind Apps", action: #selector(togglePinMode), keyEquivalent: "")
             let ghostItem = NSMenuItem(
-                title: "Ghost Float (Fade Until Hovered)",
+                title: "Ghost Mode (Fade Until Hovered)",
                 action: #selector(toggleGhostMenu),
                 keyEquivalent: ""
             )
@@ -221,8 +276,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             statusItem?.button?.performClick(nil)
             statusItem?.menu = nil
         } else {
-            toggleSummonFloat()
+            restorePanelOnTop()
         }
+    }
+
+    @objc private func bringToFrontMenuAction() {
+        restorePanelOnTop()
+    }
+
+    @objc private func minimizeMenuAction() {
+        hidePanel()
     }
 
     @objc private func toggleGhostMenu() {
@@ -233,7 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if viewModel.isPanelVisible {
             hidePanel()
         } else {
-            showPanel(floating: !viewModel.isPinnedToDesktop)
+            showPanel(floating: true)
         }
     }
 
@@ -246,20 +309,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.terminate(nil)
     }
 
+    private func restorePanelOnTop() {
+        showPanel(floating: true)
+    }
+
     private func toggleSummonFloat() {
         if !viewModel.isPanelVisible {
             showPanel(floating: true)
             return
         }
-        if viewModel.isPinnedToDesktop {
-            viewModel.isPinnedToDesktop = false
-            UserDefaults.standard.set(false, forKey: "DockWatchPinnedToDesktop")
-            panel?.setDesktopLevel(false)
-            panel?.orderFrontRegardless()
-        } else {
-            viewModel.isPinnedToDesktop = true
-            UserDefaults.standard.set(true, forKey: "DockWatchPinnedToDesktop")
-            panel?.setDesktopLevel(true)
+        viewModel.togglePinnedMode()
+        if !viewModel.isPinnedToDesktop {
+            panel?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 
@@ -270,7 +332,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let frame = panel?.frame {
             panel?.setFrame(clampToScreen(frame), display: true)
         }
-        panel?.orderFrontRegardless()
+        if floating {
+            panel?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            panel?.orderFrontRegardless()
+        }
         viewModel.isPanelVisible = true
         updateGhostAlpha()
         Task { await viewModel.refreshNow() }
@@ -296,28 +363,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let shouldFade = !viewModel.isPinnedToDesktop
             && viewModel.isGhostFadeEnabled
             && !viewModel.isOnboardingActive
+            && !viewModel.isMenuTracking
             && viewModel.pendingProtectedStop == nil
             && viewModel.retryForceTargets == nil
             && !pointerInside
             && !typingInSearch
 
-        let targetAlpha: CGFloat = shouldFade ? 0.26 : 1.0
+        let targetAlpha: CGFloat = shouldFade ? 0.30 : 1.0
         if abs(panel.alphaValue - targetAlpha) < 0.01 { return }
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = shouldFade ? 0.24 : 0.12
+            ctx.duration = shouldFade ? 0.22 : 0.12
             panel.animator().alphaValue = targetAlpha
         }
     }
 
-    private func setupPowerObservers() {
-        let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+    private func setupObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.viewModel.isScreenAsleep = true }
         }
-        center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        wsCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.viewModel.isScreenAsleep = false
                 await self?.viewModel.refreshNow()
+            }
+        }
+
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.viewModel.isMenuTracking = true
+                self?.updateGhostAlpha()
+            }
+        }
+        nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.viewModel.isMenuTracking = false
+                self?.updateGhostAlpha()
             }
         }
     }
@@ -380,13 +462,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func loadSavedFrame() -> NSRect? {
         guard let str = UserDefaults.standard.string(forKey: frameDefaultsKey) else { return nil }
         let rect = NSRectFromString(str)
-        return rect.width >= 480 && rect.height >= 380 ? rect : nil
+        return rect.width >= 500 && rect.height >= 390 ? rect : nil
     }
 
     private func defaultFrame() -> NSRect {
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let width: CGFloat = min(520, screen.width - 40)
-        let height: CGFloat = min(580, screen.height - 60)
+        let width: CGFloat = min(540, screen.width - 40)
+        let height: CGFloat = min(590, screen.height - 60)
         return NSRect(
             x: screen.maxX - width - 20,
             y: screen.maxY - height - 20,
@@ -397,10 +479,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func clampToScreen(_ rect: NSRect) -> NSRect {
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let maxW = max(480, screen.width - 24)
-        let maxH = max(380, screen.height - 24)
-        let w = min(max(480, rect.width), maxW)
-        let h = min(max(380, rect.height), maxH)
+        let maxW = max(500, screen.width - 24)
+        let maxH = max(390, screen.height - 24)
+        let w = min(max(500, rect.width), maxW)
+        let h = min(max(390, rect.height), maxH)
         let x = min(max(screen.minX + 12, rect.origin.x), screen.maxX - w - 12)
         let y = min(max(screen.minY + 12, rect.origin.y), screen.maxY - h - 12)
         return NSRect(x: x, y: y, width: w, height: h)
